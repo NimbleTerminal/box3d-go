@@ -1,0 +1,201 @@
+version: '3'
+
+vars:
+  FUZZTIME: '{{.FUZZTIME | default "10s"}}'
+  PORT: '{{.PORT | default "8080"}}'
+
+tasks:
+  default:
+    desc: Run formatting check, vet, and race-enabled unit tests
+    cmds:
+      - task: check
+
+  build:
+    desc: Build all packages, example binaries, and the Booba TUI demo
+    cmds:
+      - go build ./...
+      - mkdir -p bin
+      - go -C examples/demos build -mod=readonly -o ../../bin/box3d-sandbox ./cmd/sandbox
+
+  test:
+    desc: Run full test suite (unit, double-precision, vendor packaging, cache invalidation, GCC parity, and js/wasm)
+    cmds:
+      - go test -count=1 ./...
+      - task: test:double
+      - task: test:wasm
+      - task: test:wasm:double
+
+  test:short:
+    desc: Run fast unit tests
+    cmds:
+      - go test -short -count=1 ./...
+
+  test:double:
+    desc: Run fast unit tests in large-world double-precision mode (-tags=box3d_double)
+    cmds:
+      - go test -tags=box3d_double -race -short -count=1 ./...
+
+  test:race:
+    desc: Run fast unit tests with the race detector (single and double precision)
+    cmds:
+      - go test -race -short -count=1 ./...
+      - go test -tags=box3d_double -race -short -count=1 ./...
+      - go -C examples/demos test -mod=readonly -race -count=1 ./...
+
+  test:wasm:
+    desc: Run the unit test suite under GOOS=js GOARCH=wasm in Node.js
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - go test -exec "{{.ROOT_DIR}}/scripts/run_wasm_test.sh" -short -count=1 .
+
+  test:wasm:double:
+    desc: Run the double-precision unit test suite under GOOS=js GOARCH=wasm in Node.js
+    env:
+      BOX3D_WASM_DOUBLE: '1'
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - go test -tags=box3d_double -exec "{{.ROOT_DIR}}/scripts/run_wasm_test.sh" -short -count=1 .
+
+  fuzz:
+    desc: Run geometry, deferred-mass, and collision-asset fuzz tests (set FUZZTIME=30s to adjust duration)
+    cmds:
+      - go test -fuzz=FuzzGeometryInputs -fuzztime={{.FUZZTIME}} .
+      - go test -fuzz=FuzzCollisionAssets -fuzztime={{.FUZZTIME}} .
+
+  fmt:
+    desc: Format Go source files
+    cmds:
+      - gofmt -w .
+
+  fmt:check:
+    desc: Verify Go source files are formatted
+    cmds:
+      - test -z "$(gofmt -l .)"
+
+  vet:
+    desc: Run go vet on native and js/wasm targets (single and double precision)
+    cmds:
+      - go vet ./...
+      - go vet -tags=box3d_double ./...
+      - go -C examples/demos vet -mod=readonly ./...
+      - task: vet:wasm
+
+  vet:wasm:
+    desc: Run go vet for GOOS=js GOARCH=wasm (single and double precision)
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - go vet ./...
+      - go vet -tags=box3d_double ./...
+      - go -C examples/demos vet -mod=readonly ./...
+
+  check:
+    desc: Run formatting check, go vet, and race-enabled unit tests
+    cmds:
+      - task: fmt:check
+      - task: vet
+      - task: test:race
+
+  ci:
+    desc: Run formatting check, go vet, native race tests, js/wasm tests (single & double), and demo build
+    cmds:
+      - task: fmt:check
+      - task: vet
+      - go test -race -count=1 ./...
+      - task: test:double
+      - go -C examples/demos test -mod=readonly -race -count=1 ./...
+      - task: test:wasm
+      - task: test:wasm:double
+      - task: build
+
+  example:
+    desc: Run the Z-up falling-box CLI example
+    aliases: [example:falling-box]
+    cmds:
+      - go run ./examples/falling-box
+
+  example:joints-and-replay:
+    desc: Run the articulated joints, World.Draw, and deterministic 'B3RC' RecPlayer CLI example
+    cmds:
+      - go run ./examples/joints-and-replay
+
+  example:character-mover:
+    desc: Run the capsule CastMover, CollideMover, SolvePlanes, and Compound CLI example
+    cmds:
+      - go run ./examples/character-mover
+
+  demo:
+    desc: Run the interactive 4-scene Booba 3D physics suite TUI natively
+    aliases: [sandbox]
+    cmds:
+      - mkdir -p bin
+      - go -C examples/demos build -mod=readonly -o ../../bin/box3d-sandbox ./cmd/sandbox
+      - ./bin/box3d-sandbox
+
+  build-wasm-shim:
+    desc: Rebuild embedded Box3D WASI reactor (box3d.wasm) from C17 source via zig cc
+    cmds:
+      - ./scripts/build_wasm_shim.sh
+
+  build-wasm:
+    desc: Compile the Booba demo to WebAssembly (dist/web/app.wasm)
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/web
+      - go -C examples/demos build -mod=readonly -o ../../dist/web/app.wasm ./cmd/sandbox
+
+  web-assets:
+    desc: Copy Booba Ghostty terminal assets and Box3D WASI reactor into dist/web
+    cmds:
+      - mkdir -p dist/web
+      - go -C examples/demos tool booba-assets --no-index ../../dist/web/
+      - go run ./cmd/box3d-wasm-assets dist/web/
+
+  build-web:
+    desc: Build the complete browser Booba demo site into dist/web
+    cmds:
+      - task: build-wasm
+      - task: web-assets
+      - cp -R web/. dist/web/
+
+  build-site:
+    desc: Build the browser demo with the Hugo user guide at /docs/, as Pages serves them (needs hugo >= 0.170 and dart-sass)
+    cmds:
+      - task: build-web
+      - task: docs:hugo:build
+        vars: {CLI_ARGS: --destination ../../dist/web/docs}
+
+  docs:hugo:serve:
+    desc: Serve the Hugo user guide while editing it (needs hugo >= 0.170, dart-sass, and the theme submodule)
+    dir: docs/hugo
+    cmds: [hugo serve]
+
+  docs:hugo:build:
+    desc: Build the Hugo user guide into docs/hugo/public (pass hugo flags after --)
+    dir: docs/hugo
+    cmds: ['hugo --minify {{.CLI_ARGS}}']
+
+  docs:clean:
+    desc: Remove generated Hugo outputs
+    cmds: [rm -rf docs/hugo/public docs/hugo/resources docs/hugo/.hugo_build.lock]
+
+  serve:
+    desc: Serve dist/web locally on http://127.0.0.1:{{.PORT}}
+    cmds:
+      - python3 -m http.server {{.PORT}} --bind 127.0.0.1 -d dist/web
+
+  clean:
+    desc: Remove build artifacts and cached Go test results
+    cmds:
+      - rm -rf bin dist docs/hugo/public docs/hugo/resources docs/hugo/.hugo_build.lock
+      - go clean -testcache

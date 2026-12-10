@@ -1,0 +1,49 @@
+baseURL = "https://nimbleterminal.github.io/box3d-go/docs/"
+title = "box3d-go"
+theme = "hugo-book"
+contentDir = "content"
+
+# Disable auto-generated timestamps for reproducible builds
+enableGitInfo = false
+
+[params]
+  description = "Zero-dependency Go and WebAssembly bindings to Erin Catto's Box3D C17 3D rigid-body physics engine"
+
+  # hugo-book theme params
+  BookTheme = "auto"
+  BookFavicon = "favicon.svg"
+  BookToC = true
+  BookSection = "*"
+  BookRepo = "https://github.com/NimbleTerminal/box3d-go"
+  BookEditPath = "edit/main/docs/hugo"
+  BookDateFormat = "January 2, 2006"
+  BookSearch = true
+  BookComments = false
+
+[module]
+  [[module.mounts]]
+    source = "content"
+    target = "content"
+  [[module.mounts]]
+    source = "assets"
+    target = "assets"
+  [[module.mounts]]
+    source = "layouts"
+    target = "layouts"
+  [[module.mounts]]
+    source = "static"
+    target = "static"
+
+[markup]
+  [markup.goldmark]
+    [markup.goldmark.renderer]
+      unsafe = true
+  [markup.tableOfContents]
+    endLevel = 4
+    ordered = false
+    startLevel = 2
+
+[outputs]
+  home = ["HTML", "RSS"]
+  section = ["HTML"]
+  page = ["HTML"]

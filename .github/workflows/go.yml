@@ -1,0 +1,30 @@
+name: Build Go
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: box3d-go
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: box3d-go
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: box3d-go/go.mod
+          cache-dependency-path: |
+            box3d-go/examples/demos/go.sum
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.x'
+      - run: task ci

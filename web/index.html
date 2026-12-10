@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Box3D Physics Chamber — box3d-go</title>
+  <link rel="stylesheet" href="sandbox.css">
+</head>
+<body>
+  <header class="nav demo-nav">
+    <a class="brand" href="./">box3d<span>-go</span><small>Erin Catto's Box3D C17 in Go &amp; WebAssembly</small></a>
+    <nav class="links" aria-label="Project links">
+      <a href="docs/">Guide</a>
+      <a href="https://github.com/NimbleTerminal/box3d-go">Repository ↗</a>
+      <a href="https://github.com/NimbleTerminal/box3d-go/blob/main/examples/demos/cmd/sandbox/main.go">Demo Source ↗</a>
+    </nav>
+  </header>
+  <main class="demo-main">
+    <p class="description">Multi-scene 3D rigid-body physics suite running <a href="https://github.com/erincatto/box3d">Box3D</a> v0.1.0 at 60 Hz inside a Ghostty-powered Bubble Tea terminal: V-bowl chamber, breakable articulated joints, <code>WheelJoint</code> off-road rover on height-field &amp; compound terrain, Quake-style capsule character mover, <code>World.Draw</code> overlays, and live <code>B3RC</code> deterministic replay scrubbing on a subpixel Braille canvas.</p>
+    <div id="actions" class="actions" aria-label="Touch controls"></div>
+    <div class="terminal-shell">
+      <p id="status" role="status" aria-live="polite">Loading Box3D WebAssembly reactor and Ghostty terminal…</p>
+      <div id="terminal-container" style="position:absolute" role="region" aria-label="Interactive Box3D terminal"></div>
+    </div>
+    <div class="controls" aria-label="Keyboard controls">
+      <span><kbd>1</kbd> chamber <kbd>2</kbd> joints lab <kbd>3</kbd> off-road rover <kbd>4</kbd> character mover</span>
+      <span><kbd>b</kbd>/<kbd>s</kbd>/<kbd>c</kbd>/<kbd>h</kbd> spawn <kbd>r</kbd> rain/rock <kbd>←</kbd><kbd>→</kbd> drive/move <kbd>Space</kbd> blast/anvil/jump <kbd>m</kbd> motor/auto</span>
+      <span><kbd>d</kbd> World.Draw debug <kbd>v</kbd> record &amp; scrub replay (<kbd>,</kbd>/<kbd>.</kbd> ±1f) <kbd>g</kbd> grav <kbd>l</kbd> laser <kbd>a</kbd> pause <kbd>x</kbd> reset</span>
+    </div>
+    <p class="demo-foot">Click the terminal to focus keyboard controls, or tap the action buttons above. Reload to restart after quitting.</p>
+  </main>
+  <script src="wasm_exec.js"></script>
+  <script type="module" src="sandbox.js"></script>
+</body>
+</html>
