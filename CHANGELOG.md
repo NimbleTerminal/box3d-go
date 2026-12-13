@@ -1,6 +1,8 @@
 # Changelog
 
-## Initial release — 2026-12-13
+## v0.1.0 — 2026-12-13
+
+Initial release of `box3d-go`.
 
 - Go bindings for Box3D v0.1.0 share one API across native CGo and WebAssembly.
   The root module bundles the C sources and has no external Go dependencies.
