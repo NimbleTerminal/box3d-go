@@ -286,6 +286,16 @@ func backendCreateWheelJoint(packedWorld uint32, def WheelJointDef) (uint64, int
 	return jntInvokeCreate(e, j, packedWorld, WheelJoint, 168)
 }
 
+func backendCreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (uint64, int32) {
+	e, j := b3wasmJnt()
+	jntWriteBaseDef(def.Base)
+	jntPutBoolI32(96, def.LockLinearX)
+	jntPutBoolI32(100, def.LockLinearY)
+	jntPutBoolI32(104, def.LockLinearZ)
+	jntPutBoolI32(108, def.LockAngularXY)
+	return jntInvokeCreate(e, j, packedWorld, MotionLockJoint, 112)
+}
+
 func backendDestroyJoint(packedJoint uint64, wakeAttached bool) bool {
 	_, j := b3wasmJnt()
 	hi, lo := splitU64(packedJoint)

@@ -1501,7 +1501,9 @@ func NewCompound(def CompoundDef) (Compound, error) {
 }
 
 // LoadCompoundFromBytes reconstructs a Compound asset from a serialized byte slice produced by Compound.Bytes
-// (mirrors b3ConvertBytesToCompound with deep header/offset/version bounds validation).
+// (mirrors b3ValidateCompound with deeper header/offset/version/tree bounds validation). The baked compound
+// format is tied to the Box3D version that wrote it, so bytes saved by another Box3D version are rejected with
+// ErrInvalidGeometry. Mesh children are limited to MaxCompoundMeshMaterials material slots.
 func LoadCompoundFromBytes(data []byte) (Compound, error) {
 	if len(data) == 0 {
 		return Compound{}, ErrInvalidGeometry
@@ -1552,8 +1554,9 @@ func (c Compound) stats() (compoundStats, error) {
 	return st, nil
 }
 
-// Bytes returns a non-destructive serialized byte snapshot of c suitable for disk/network storage and LoadCompoundFromBytes
-// (mirrors b3ConvertCompoundToBytes without mutating c's live embedded tree pointer).
+// Bytes returns a serialized byte snapshot of c suitable for disk/network storage and LoadCompoundFromBytes.
+// A baked b3CompoundData is one relocatable blob that holds offsets instead of pointers, so the snapshot is a
+// plain copy of it.
 func (c Compound) Bytes() ([]byte, error) {
 	assetMu.Lock()
 	defer assetMu.Unlock()
@@ -1835,10 +1838,10 @@ func (c Compound) AppendQueryAABB(dst []int, bounds AABB) ([]int, error) {
 	return out, nil
 }
 
-// CreateCompoundShape attaches compound to a StaticBody b (mirrors b3CreateCompoundShape).
-// Compound shapes cannot be sensors (def.IsSensor == true returns ErrInvalidConfig) and require a
+// CreateBakedCompoundShape attaches compound to a StaticBody b (mirrors b3CreateBakedCompoundShape).
+// Baked compound shapes cannot be sensors (def.IsSensor == true returns ErrInvalidConfig) and require a
 // StaticBody (DynamicBody or KinematicBody returns ErrStaticBodyRequired).
-func (b Body) CreateCompoundShape(def ShapeDef, compound Compound) (Shape, error) {
+func (b Body) CreateBakedCompoundShape(def ShapeDef, compound Compound) (Shape, error) {
 	if !b.checkWorldLive() {
 		return Shape{}, ErrInvalidBody
 	}

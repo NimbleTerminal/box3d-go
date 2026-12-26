@@ -1,6 +1,7 @@
 package box3d_test
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"path/filepath"
@@ -134,12 +135,49 @@ func TestProceduralGeometryAndCompoundShapes(t *testing.T) {
 	if _, err := box3d.LoadCompoundFromBytes(corrupt); err == nil {
 		t.Fatalf("expected error loading corrupted compound magic")
 	}
+	// A baked b3CompoundData is one relocatable blob: an 8-byte version, the byte count, the
+	// root bounds (6 floats), the tree height, then the BVH node offset (byte 40) and node
+	// count (byte 44). Each 32-byte tree node keeps its sibling-pair link / leaf flags at byte 24.
+	if _, err := box3d.LoadCompoundFromBytes(rawBytes[:len(rawBytes)-8]); err == nil {
+		t.Fatalf("expected error loading truncated compound bytes")
+	}
+	badNodeCount := append([]byte(nil), rawBytes...)
+	binary.LittleEndian.PutUint32(badNodeCount[44:], 0x7fffffff)
+	if _, err := box3d.LoadCompoundFromBytes(badNodeCount); err == nil {
+		t.Fatalf("expected error loading compound with out-of-range node count")
+	}
+	badLink := append([]byte(nil), rawBytes...)
+	nodeOffset := binary.LittleEndian.Uint32(badLink[40:])
+	binary.LittleEndian.PutUint32(badLink[nodeOffset+24:], 0x3ffffffe)
+	if _, err := box3d.LoadCompoundFromBytes(badLink); err == nil {
+		t.Fatalf("expected error loading compound whose BVH root links past the node array")
+	}
+	badBounds := append([]byte(nil), rawBytes...)
+	binary.LittleEndian.PutUint32(badBounds[12:], math.Float32bits(float32(math.NaN())))
+	if _, err := box3d.LoadCompoundFromBytes(badBounds); err == nil {
+		t.Fatalf("expected error loading compound with non-finite root bounds")
+	}
 
 	comp2, err := box3d.LoadCompoundFromBytes(rawBytes)
 	if err != nil {
 		t.Fatalf("LoadCompoundFromBytes: %v", err)
 	}
 	defer comp2.Destroy()
+	if reBytes, err := comp2.Bytes(); err != nil || string(reBytes) != string(rawBytes) {
+		t.Fatalf("reloaded Compound.Bytes differs from the source bytes (len=%d, want %d, err=%v)", len(reBytes), len(rawBytes), err)
+	}
+	srcMesh, err := comp.Mesh(0)
+	if err != nil {
+		t.Fatalf("Compound.Mesh(0): %v", err)
+	}
+	loadedMesh, err := comp2.Mesh(0)
+	if err != nil || loadedMesh.MaterialIndices != srcMesh.MaterialIndices {
+		t.Fatalf("reloaded Compound.Mesh(0).MaterialIndices = %v, %v, want %v", loadedMesh.MaterialIndices, err, srcMesh.MaterialIndices)
+	}
+	mats, err := comp2.Materials()
+	if err != nil || len(mats) != 2 || mats[loadedMesh.MaterialIndices[0]] != matB {
+		t.Fatalf("reloaded Compound materials = %+v, %v (mesh material index %d)", mats, err, loadedMesh.MaterialIndices[0])
+	}
 
 	cHits, err := comp2.AppendQueryAABB(nil, box3d.AABB{
 		LowerBound: box3d.Vec3{X: -20, Y: -20, Z: -20},
@@ -157,9 +195,9 @@ func TestProceduralGeometryAndCompoundShapes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBody(static): %v", err)
 	}
-	cShape, err := sb.CreateCompoundShape(box3d.DefaultShapeDef(), comp2)
+	cShape, err := sb.CreateBakedCompoundShape(box3d.DefaultShapeDef(), comp2)
 	if err != nil {
-		t.Fatalf("CreateCompoundShape: %v", err)
+		t.Fatalf("CreateBakedCompoundShape: %v", err)
 	}
 	if st, err := cShape.Type(); err != nil || st != box3d.CompoundShape {
 		t.Fatalf("cShape.Type = %v, %v", st, err)
@@ -172,7 +210,7 @@ func TestProceduralGeometryAndCompoundShapes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBody(dynamic): %v", err)
 	}
-	if _, err := db.CreateCompoundShape(box3d.DefaultShapeDef(), comp2); !errors.Is(err, box3d.ErrStaticBodyRequired) {
+	if _, err := db.CreateBakedCompoundShape(box3d.DefaultShapeDef(), comp2); !errors.Is(err, box3d.ErrStaticBodyRequired) {
 		t.Fatalf("expected ErrStaticBodyRequired attaching compound to dynamic body, got %v", err)
 	}
 	if _, err := db.CreateSphereShape(box3d.DefaultShapeDef(), box3d.Sphere{Radius: 0.4}); err != nil {

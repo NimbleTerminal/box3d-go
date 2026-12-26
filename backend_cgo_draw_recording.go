@@ -10,13 +10,17 @@ import (
 
 func toCDebugDrawOpts(draw *DebugDraw) box3dc.DebugDrawOpts {
 	cbMask, optBits := packDebugDrawMasks(draw)
+	anchorA := int32(0)
+	if draw.DrawAnchorA {
+		anchorA = 1
+	}
 	return box3dc.DebugDrawOpts{
 		DrawingBounds: *(*box3dc.AABB)(unsafe.Pointer(&draw.DrawingBounds)),
 		ForceScale:    draw.ForceScale,
 		JointScale:    draw.JointScale,
 		CbMask:        cbMask,
 		OptionBits:    optBits,
-		DrawAnchorA:   int32(draw.DrawAnchorA),
+		DrawAnchorA:   anchorA,
 	}
 }
 

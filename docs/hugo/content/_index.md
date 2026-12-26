@@ -6,7 +6,7 @@ bookToC: false
 
 # box3d-go
 
-Idiomatic, zero-dependency Go bindings to Erin Catto's [Box3D](https://github.com/erincatto/box3d) (`v0.1.0`) C17 3D rigid-body physics engine, with an identical Go API across native CGo and `GOOS=js GOARCH=wasm`.
+Idiomatic, zero-dependency Go bindings to Erin Catto's [Box3D](https://github.com/erincatto/box3d) (`0.2.0`-dev (upstream `main` at `804557e`)) C17 3D rigid-body physics engine, with an identical Go API across native CGo and `GOOS=js GOARCH=wasm`.
 
 [**Try the Box3D Physics Chamber in your browser →**](https://nimbleterminal.github.io/box3d-go/) The browser demo is the exact same Go Bubble Tea program you can run natively in a terminal (`task demo`), compiled to WebAssembly with [Booba](https://github.com/NimbleTerminal/booba).
 

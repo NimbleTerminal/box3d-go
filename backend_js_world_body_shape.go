@@ -25,8 +25,6 @@ type wasmExtExports struct {
 	runTask              js.Value
 	setLengthUnits       js.Value
 	getLengthUnits       js.Value
-	setStallThreshold    js.Value
-	getStallThreshold    js.Value
 	getWorldCount        js.Value
 	getMaxWorldCount     js.Value
 	setAssertEnabled     js.Value
@@ -64,11 +62,7 @@ type wasmExtExports struct {
 	worldSetFrictionCb       js.Value
 	worldSetRestitutionCb    js.Value
 	worldExplode             js.Value
-	worldRebuildStaticTree   js.Value
 	worldDumpMemoryStats     js.Value
-	worldDumpShapeBounds     js.Value
-	worldDumpAwake           js.Value
-	worldDump                js.Value
 
 	bodySetType              js.Value
 	bodySetName              js.Value
@@ -98,8 +92,8 @@ type wasmExtExports struct {
 	bodyIsEnabled            js.Value
 	bodyDisable              js.Value
 	bodyEnable               js.Value
-	bodyGetMotionLocks       js.Value
-	bodySetMotionLocks       js.Value
+	bodyIsFixedRotation      js.Value
+	bodySetFixedRotation     js.Value
 	bodyIsBullet             js.Value
 	bodySetBullet            js.Value
 	bodyEnableContactRecycle js.Value
@@ -141,8 +135,6 @@ func initWasmExtExports(mod js.Value) {
 		runTask:                  mod.Get("box3d_wasm_run_task"),
 		setLengthUnits:           mod.Get("box3d_wasm_set_length_units_per_meter"),
 		getLengthUnits:           mod.Get("box3d_wasm_get_length_units_per_meter"),
-		setStallThreshold:        mod.Get("box3d_wasm_set_stall_threshold"),
-		getStallThreshold:        mod.Get("box3d_wasm_get_stall_threshold"),
 		getWorldCount:            mod.Get("box3d_wasm_get_world_count"),
 		getMaxWorldCount:         mod.Get("box3d_wasm_get_max_world_count"),
 		setAssertEnabled:         mod.Get("box3d_wasm_set_assert_enabled"),
@@ -179,11 +171,7 @@ func initWasmExtExports(mod js.Value) {
 		worldSetFrictionCb:       mod.Get("box3d_wasm_world_set_friction_callback_enabled"),
 		worldSetRestitutionCb:    mod.Get("box3d_wasm_world_set_restitution_callback_enabled"),
 		worldExplode:             mod.Get("box3d_wasm_world_explode"),
-		worldRebuildStaticTree:   mod.Get("box3d_wasm_world_rebuild_static_tree"),
 		worldDumpMemoryStats:     mod.Get("box3d_wasm_world_dump_memory_stats"),
-		worldDumpShapeBounds:     mod.Get("box3d_wasm_world_dump_shape_bounds"),
-		worldDumpAwake:           mod.Get("box3d_wasm_world_dump_awake"),
-		worldDump:                mod.Get("box3d_wasm_world_dump"),
 		bodySetType:              mod.Get("box3d_wasm_body_set_type"),
 		bodySetName:              mod.Get("box3d_wasm_body_set_name"),
 		bodyGetName:              mod.Get("box3d_wasm_body_get_name"),
@@ -196,7 +184,7 @@ func initWasmExtExports(mod js.Value) {
 		bodyGetLocalInertia:      mod.Get("box3d_wasm_body_get_local_rotational_inertia"),
 		bodyGetInvMass:           mod.Get("box3d_wasm_body_get_inverse_mass"),
 		bodyGetWorldInvInertia:   mod.Get("box3d_wasm_body_get_world_inverse_rotational_inertia"),
-		bodyGetLocalCOM:          mod.Get("box3d_wasm_body_get_local_center_of_mass"),
+		bodyGetLocalCOM:          mod.Get("box3d_wasm_body_get_local_center"),
 		bodyGetMassData:          mod.Get("box3d_wasm_body_get_mass_data"),
 		bodySetMassData:          mod.Get("box3d_wasm_body_set_mass_data"),
 		bodyGetLinDamping:        mod.Get("box3d_wasm_body_get_linear_damping"),
@@ -212,8 +200,8 @@ func initWasmExtExports(mod js.Value) {
 		bodyIsEnabled:            mod.Get("box3d_wasm_body_is_enabled"),
 		bodyDisable:              mod.Get("box3d_wasm_body_disable"),
 		bodyEnable:               mod.Get("box3d_wasm_body_enable"),
-		bodyGetMotionLocks:       mod.Get("box3d_wasm_body_get_motion_locks"),
-		bodySetMotionLocks:       mod.Get("box3d_wasm_body_set_motion_locks"),
+		bodyIsFixedRotation:      mod.Get("box3d_wasm_body_is_fixed_rotation"),
+		bodySetFixedRotation:     mod.Get("box3d_wasm_body_set_fixed_rotation"),
 		bodyIsBullet:             mod.Get("box3d_wasm_body_is_bullet"),
 		bodySetBullet:            mod.Get("box3d_wasm_body_set_bullet"),
 		bodyEnableContactRecycle: mod.Get("box3d_wasm_body_enable_contact_recycling"),
@@ -310,16 +298,6 @@ func backendSetLengthUnitsPerMeter(lu float32) {
 func backendGetLengthUnitsPerMeter() float32 {
 	_ = b3wasm()
 	return float32(wxExt.getLengthUnits.Invoke().Float())
-}
-
-func backendSetStallThreshold(s float32) {
-	_ = b3wasm()
-	wxExt.setStallThreshold.Invoke(float64(s))
-}
-
-func backendGetStallThreshold() float32 {
-	_ = b3wasm()
-	return float32(wxExt.getStallThreshold.Invoke().Float())
 }
 
 func backendWorldCount() int {
@@ -539,32 +517,34 @@ func backendWorldGetCounters(wid uint32) (Counters, error) {
 	if wxExt.worldGetCounters.Invoke(int(wid)).Int() == 0 {
 		return Counters{}, ErrInvalidWorld
 	}
-	e.readScratch(200)
+	e.readScratch(208)
+	// box3d_counters layout: int64 byteCount at 0, then int32 fields from offset 8.
 	out := Counters{
-		BodyCount:            int(getI32(0)),
-		ShapeCount:           int(getI32(4)),
-		ContactCount:         int(getI32(8)),
-		JointCount:           int(getI32(12)),
-		IslandCount:          int(getI32(16)),
-		StackUsed:            int(getI32(20)),
-		ArenaCapacity:        int(getI32(24)),
-		StaticTreeHeight:     int(getI32(28)),
-		TreeHeight:           int(getI32(32)),
-		SATCallCount:         int(getI32(36)),
-		SATCacheHitCount:     int(getI32(40)),
-		ByteCount:            int(getI32(44)),
-		TaskCount:            int(getI32(48)),
-		AwakeContactCount:    int(getI32(180)),
-		RecycledContactCount: int(getI32(184)),
-		DistanceIterations:   int(getI32(188)),
-		PushBackIterations:   int(getI32(192)),
-		RootIterations:       int(getI32(196)),
+		ByteCount:            int(int64(uint64(uint32(getI32(0))) | uint64(uint32(getI32(4)))<<32)),
+		BodyCount:            int(getI32(8)),
+		ShapeCount:           int(getI32(12)),
+		ContactCount:         int(getI32(16)),
+		JointCount:           int(getI32(20)),
+		IslandCount:          int(getI32(24)),
+		StackUsed:            int(getI32(28)),
+		ArenaCapacity:        int(getI32(32)),
+		StaticTreeHeight:     int(getI32(36)),
+		TreeHeight:           int(getI32(40)),
+		SATCallCount:         int(getI32(44)),
+		SATCacheHitCount:     int(getI32(48)),
+		TaskCount:            int(getI32(52)),
+		EnqueueCount:         int(getI32(56)),
+		AwakeContactCount:    int(getI32(188)),
+		RecycledContactCount: int(getI32(192)),
+		DistanceIterations:   int(getI32(196)),
+		PushBackIterations:   int(getI32(200)),
+		RootIterations:       int(getI32(204)),
 	}
-	for i := range 24 {
-		out.ColorCounts[i] = int(getI32(52 + i*4))
+	for i := range GraphColorCount {
+		out.ColorCounts[i] = int(getI32(60 + i*4))
 	}
-	for i := range 8 {
-		out.ManifoldCounts[i] = int(getI32(148 + i*4))
+	for i := range MaxManifolds {
+		out.ManifoldCounts[i] = int(getI32(156 + i*4))
 	}
 	return out, nil
 }
@@ -650,41 +630,9 @@ func backendWorldExplode(wid uint32, def ExplosionDef) error {
 	return nil
 }
 
-func backendWorldRebuildStaticTree(wid uint32) error {
-	_ = b3wasm()
-	if wxExt.worldRebuildStaticTree.Invoke(int(wid)).Int() == 0 {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
 func backendWorldDumpMemoryStats(wid uint32) error {
 	_ = b3wasm()
 	if wxExt.worldDumpMemoryStats.Invoke(int(wid)).Int() == 0 {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDumpShapeBounds(wid uint32, bodyType int32) error {
-	_ = b3wasm()
-	if wxExt.worldDumpShapeBounds.Invoke(int(wid), int(bodyType)).Int() == 0 {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDumpAwake(wid uint32) error {
-	_ = b3wasm()
-	if wxExt.worldDumpAwake.Invoke(int(wid)).Int() == 0 {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDump(wid uint32) error {
-	_ = b3wasm()
-	if wxExt.worldDump.Invoke(int(wid)).Int() == 0 {
 		return ErrInvalidWorld
 	}
 	return nil
@@ -825,7 +773,7 @@ func backendBodyGetWorldInverseRotationalInertia(packed uint64) (Matrix3, error)
 	return out, nil
 }
 
-func backendBodyGetLocalCenterOfMass(packed uint64) (Vec3, error) {
+func backendBodyGetLocalCenter(packed uint64) (Vec3, error) {
 	e := b3wasm()
 	hi, lo := splitU64(packed)
 	if wxExt.bodyGetLocalCOM.Invoke(hi, lo).Int() == 0 {
@@ -987,20 +935,20 @@ func backendBodyEnable(packed uint64) error {
 	return nil
 }
 
-func backendBodyGetMotionLocks(packed uint64) (uint8, error) {
+func backendBodyIsFixedRotation(packed uint64) (bool, error) {
 	_ = b3wasm()
 	hi, lo := splitU64(packed)
-	rc := wxExt.bodyGetMotionLocks.Invoke(hi, lo).Int()
+	rc := wxExt.bodyIsFixedRotation.Invoke(hi, lo).Int()
 	if rc < 0 {
-		return 0, ErrInvalidBody
+		return false, ErrInvalidBody
 	}
-	return uint8(rc), nil
+	return rc != 0, nil
 }
 
-func backendBodySetMotionLocks(packed uint64, mask uint8) error {
+func backendBodySetFixedRotation(packed uint64, flag bool) error {
 	_ = b3wasm()
 	hi, lo := splitU64(packed)
-	switch wxExt.bodySetMotionLocks.Invoke(hi, lo, int(mask)).Int() {
+	switch wxExt.bodySetFixedRotation.Invoke(hi, lo, boolInt(flag)).Int() {
 	case wasmStatusOK:
 		return nil
 	case wasmStatusInvalidGeometry:
@@ -1369,13 +1317,13 @@ func backendShapeGetClosestPoint(packed uint64, t Vec3) (Vec3, error) {
 	}
 }
 
-func backendShapeApplyWind(packed uint64, wind Vec3, drag, lift, maxSpeed float32, wake bool) error {
+func backendShapeApplyWind(packed uint64, wind Vec3, drag, lift float32, wake bool) error {
 	_ = b3wasm()
 	hi, lo := splitU64(packed)
 	if wxExt.shapeApplyWind.Invoke(
 		hi, lo,
 		float64(wind.X), float64(wind.Y), float64(wind.Z),
-		float64(drag), float64(lift), float64(maxSpeed),
+		float64(drag), float64(lift),
 		boolInt(wake),
 	).Int() == 0 {
 		return ErrInvalidShape

@@ -20,14 +20,6 @@ func GetLengthUnitsPerMeter() float32 {
 	return float32(C.box3d_get_length_units_per_meter())
 }
 
-func SetStallThreshold(seconds float32) {
-	C.box3d_set_stall_threshold(C.float(seconds))
-}
-
-func GetStallThreshold() float32 {
-	return float32(C.box3d_get_stall_threshold())
-}
-
 func GetMaxWorldCount() int {
 	return int(C.box3d_get_max_world_count())
 }
@@ -222,24 +214,8 @@ func WorldExplode(packedWorld uint32, maskBits uint64, px, py, pz PosScalar, rad
 	))
 }
 
-func WorldRebuildStaticTree(packedWorld uint32) bool {
-	return bool(C.box3d_world_rebuild_static_tree(C.uint32_t(packedWorld)))
-}
-
 func WorldDumpMemoryStats(packedWorld uint32) bool {
 	return bool(C.box3d_world_dump_memory_stats(C.uint32_t(packedWorld)))
-}
-
-func WorldDumpShapeBounds(packedWorld uint32, bodyType int32) bool {
-	return bool(C.box3d_world_dump_shape_bounds(C.uint32_t(packedWorld), C.int32_t(bodyType)))
-}
-
-func WorldDumpAwake(packedWorld uint32) bool {
-	return bool(C.box3d_world_dump_awake(C.uint32_t(packedWorld)))
-}
-
-func WorldDump(packedWorld uint32) bool {
-	return bool(C.box3d_world_dump(C.uint32_t(packedWorld)))
 }
 
 // Body extensions
@@ -334,9 +310,9 @@ func BodyGetWorldInverseRotationalInertia(packedBody uint64) (Matrix3, bool) {
 	return out, bool(ok)
 }
 
-func BodyGetLocalCenterOfMass(packedBody uint64) (Vec3, bool) {
+func BodyGetLocalCenter(packedBody uint64) (Vec3, bool) {
 	var out Vec3
-	ok := C.box3d_body_get_local_center_of_mass(C.uint64_t(packedBody), (*C.box3d_vec3)(unsafe.Pointer(&out)))
+	ok := C.box3d_body_get_local_center(C.uint64_t(packedBody), (*C.box3d_vec3)(unsafe.Pointer(&out)))
 	return out, bool(ok)
 }
 
@@ -426,16 +402,16 @@ func BodyEnable(packedBody uint64) bool {
 	return bool(C.box3d_body_enable(C.uint64_t(packedBody)))
 }
 
-func BodyGetMotionLocks(packedBody uint64) (uint8, bool) {
-	var mask C.uint8_t
-	if !C.box3d_body_get_motion_locks(C.uint64_t(packedBody), &mask) {
-		return 0, false
+func BodyIsFixedRotation(packedBody uint64) (bool, bool) {
+	var out C.bool
+	if !C.box3d_body_is_fixed_rotation(C.uint64_t(packedBody), &out) {
+		return false, false
 	}
-	return uint8(mask), true
+	return bool(out), true
 }
 
-func BodySetMotionLocks(packedBody uint64, mask6 uint8) int32 {
-	return int32(C.box3d_body_set_motion_locks(C.uint64_t(packedBody), C.uint8_t(mask6)))
+func BodySetFixedRotation(packedBody uint64, flag bool) int32 {
+	return int32(C.box3d_body_set_fixed_rotation(C.uint64_t(packedBody), C.bool(flag)))
 }
 
 func BodyIsBullet(packedBody uint64) (bool, bool) {
@@ -625,11 +601,11 @@ func ShapeGetClosestPoint(packedShape uint64, tx, ty, tz float32) (Vec3, int32) 
 	return out, int32(st)
 }
 
-func ShapeApplyWind(packedShape uint64, wx, wy, wz, drag, lift, maxSpeed float32, wake bool) bool {
+func ShapeApplyWind(packedShape uint64, wx, wy, wz, drag, lift float32, wake bool) bool {
 	return bool(C.box3d_shape_apply_wind(
 		C.uint64_t(packedShape),
 		C.float(wx), C.float(wy), C.float(wz),
-		C.float(drag), C.float(lift), C.float(maxSpeed),
+		C.float(drag), C.float(lift),
 		C.bool(wake),
 	))
 }

@@ -153,7 +153,7 @@ func main() {
 		t.Fatalf("consumer binary failed: %v\n%s", err, out)
 	}
 	got := strings.TrimSpace(string(out))
-	if !strings.HasPrefix(got, "v0.1.0 z=0.5") {
+	if !strings.HasPrefix(got, "v0.2.0 z=0.5") {
 		t.Fatalf("unexpected consumer binary output: %q", got)
 	}
 }
@@ -195,8 +195,8 @@ func main() {
 	}
 
 	// 1. Initial build populates GOCACHE.
-	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.1.0" {
-		t.Fatalf("initial version: got %q, want 0.1.0", got)
+	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.2.0" {
+		t.Fatalf("initial version: got %q, want 0.2.0", got)
 	}
 
 	// 2. Edit vendored src/core.c to reference a macro from include/box3d/base.h;
@@ -215,11 +215,11 @@ func main() {
 	if err != nil {
 		t.Fatalf("ReadFile(core.c): %v", err)
 	}
-	const origVer = "return (b3Version){ 0, 1, 0 };"
+	const origVer = "return (b3Version){ 0, 2, 0 };"
 	if !strings.Contains(string(coreCBytes), origVer) {
 		t.Fatalf("expected %q in core.c", origVer)
 	}
-	updatedCoreC := strings.Replace(string(coreCBytes), origVer, "return (b3Version){ 0, 1, B3_CACHE_TEST_REV };", 1)
+	updatedCoreC := strings.Replace(string(coreCBytes), origVer, "return (b3Version){ 0, 2, B3_CACHE_TEST_REV };", 1)
 	if err := os.WriteFile(coreCPath, []byte(updatedCoreC), 0o644); err != nil {
 		t.Fatalf("WriteFile(core.c): %v", err)
 	}
@@ -227,8 +227,8 @@ func main() {
 	_ = os.Chtimes(baseHPath, future, future)
 	_ = os.Chtimes(coreCPath, future, future)
 
-	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.1.77" {
-		t.Fatalf("after editing vendored core.c: got %q, want 0.1.77 (stale cache?)", got)
+	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.2.77" {
+		t.Fatalf("after editing vendored core.c: got %q, want 0.2.77 (stale cache?)", got)
 	}
 
 	// 3. Now edit ONLY vendored include/box3d/base.h (leaving core.c and tu_core.c untouched)
@@ -239,8 +239,8 @@ func main() {
 	future2 := future.Add(2 * time.Second)
 	_ = os.Chtimes(baseHPath, future2, future2)
 
-	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.1.99" {
-		t.Fatalf("after editing vendored base.h only: got %q, want 0.1.99 (stale cache?)", got)
+	if got := runGoCmd(t, probeDir, env, "run", "."); got != "0.2.99" {
+		t.Fatalf("after editing vendored base.h only: got %q, want 0.2.99 (stale cache?)", got)
 	}
 }
 

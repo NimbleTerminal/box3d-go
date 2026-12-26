@@ -112,18 +112,20 @@ type LocalManifoldPoint struct {
 	Owner2        uint8
 	Index2        uint8
 	TriangleIndex int32
+	// TriangleFeature is a b3TriangleFeature and MeshFlags a b3MeshContactFlags mask.
+	TriangleFeature int32
+	MeshFlags       uint8
+	_               [3]uint8
 }
 
 type LocalManifold struct {
-	Normal          Vec3
-	TriangleNormal  Vec3
-	PointCount      int32
-	TriangleIndex   int32
-	I1, I2, I3      int32
-	SquaredDistance float32
-	Feature         int32
-	TriangleFlags   int32
-	Points          [64]LocalManifoldPoint
+	Normal         Vec3
+	TriangleNormal Vec3
+	PointCount     int32
+	TriangleIndex  int32
+	Feature        int32
+	_              int32
+	Points         [64]LocalManifoldPoint
 }
 
 type TreeInfo struct {
@@ -516,8 +518,8 @@ func TreeGetInfo(slot int32) (TreeInfo, bool) {
 	return info, bool(ok)
 }
 
-func TreeValidate(slot int32, requireNoEnlarged bool) bool {
-	return bool(C.box3d_tree_validate(C.int32_t(slot), C.bool(requireNoEnlarged)))
+func TreeValidate(slot int32, requireNoMoved bool) bool {
+	return bool(C.box3d_tree_validate(C.int32_t(slot), C.bool(requireNoMoved)))
 }
 
 func TreeReadBytes(slot int32, out []byte) int32 {
@@ -841,41 +843,41 @@ func CollideHulls(hullSlotA, hullSlotB int32, xfBtoA LocalTransform, cache *SATC
 	return out, bool(ok)
 }
 
-func CollideSphereAndTriangle(ax, ay, az, ar float32, triB [3]Vec3) LocalManifold {
+func CollideTriangleAndSphere(triA [3]Vec3, bx, by, bz, br float32) LocalManifold {
 	var out LocalManifold
-	C.box3d_collide_sphere_and_triangle(
-		C.float(ax), C.float(ay), C.float(az), C.float(ar),
-		(*C.box3d_vec3)(unsafe.Pointer(&triB[0])),
+	C.box3d_collide_triangle_and_sphere(
+		(*C.box3d_vec3)(unsafe.Pointer(&triA[0])),
+		C.float(bx), C.float(by), C.float(bz), C.float(br),
 		(*C.box3d_local_manifold)(unsafe.Pointer(&out)),
 	)
 	return out
 }
 
-func CollideCapsuleAndTriangle(a1x, a1y, a1z, a2x, a2y, a2z, ar float32, triB [3]Vec3, cache *SimplexCache) LocalManifold {
+func CollideTriangleAndCapsule(triA [3]Vec3, b1x, b1y, b1z, b2x, b2y, b2z, br float32, cache *SimplexCache) LocalManifold {
 	var cPtr *C.box3d_simplex_cache
 	if cache != nil {
 		cPtr = (*C.box3d_simplex_cache)(unsafe.Pointer(cache))
 	}
 	var out LocalManifold
-	C.box3d_collide_capsule_and_triangle(
-		C.float(a1x), C.float(a1y), C.float(a1z), C.float(a2x), C.float(a2y), C.float(a2z), C.float(ar),
-		(*C.box3d_vec3)(unsafe.Pointer(&triB[0])),
+	C.box3d_collide_triangle_and_capsule(
+		(*C.box3d_vec3)(unsafe.Pointer(&triA[0])),
+		C.float(b1x), C.float(b1y), C.float(b1z), C.float(b2x), C.float(b2y), C.float(b2z), C.float(br),
 		cPtr,
 		(*C.box3d_local_manifold)(unsafe.Pointer(&out)),
 	)
 	return out
 }
 
-func CollideHullAndTriangle(hullSlotA int32, triB [3]Vec3, triangleFlags int32, cache *SATCache) (LocalManifold, bool) {
+func CollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculative bool, cache *SATCache) (LocalManifold, bool) {
 	var cPtr *C.box3d_sat_cache
 	if cache != nil {
 		cPtr = (*C.box3d_sat_cache)(unsafe.Pointer(cache))
 	}
 	var out LocalManifold
-	ok := C.box3d_collide_hull_and_triangle(
-		C.int32_t(hullSlotA),
-		(*C.box3d_vec3)(unsafe.Pointer(&triB[0])),
-		C.int32_t(triangleFlags),
+	ok := C.box3d_collide_triangle_and_hull(
+		(*C.box3d_vec3)(unsafe.Pointer(&triA[0])),
+		C.int32_t(hullSlotB),
+		C.bool(enableSpeculative),
 		cPtr,
 		(*C.box3d_local_manifold)(unsafe.Pointer(&out)),
 	)

@@ -1,4 +1,4 @@
-// Command joints-and-replay demonstrates Box3D v0.1.0 articulated joints
+// Command joints-and-replay demonstrates Box3D articulated joints
 // (motorized RevoluteJoint, spring DistanceJoint, cone-limited SphericalJoint,
 // and a breakable ForceThreshold WeldJoint monitored via World.JointEvents),
 // captures the simulation into an in-memory 'B3RC' Recording, verifies
@@ -209,7 +209,7 @@ func main() {
 
 	liveDD := box3d.DefaultDebugDraw()
 	liveDD.DrawShapes = true
-	liveDD.DrawShape = func(_ any, _ box3d.Transform, _ box3d.HexColor) bool { return true }
+	liveDD.DrawShape = func(_ any, _ box3d.Transform, _ box3d.HexColor) {}
 	_ = world.Draw(&liveDD, box3d.AllMaskBits)
 
 	if err := world.StopRecording(); err != nil {
@@ -246,9 +246,8 @@ func main() {
 		dd := box3d.DefaultDebugDraw()
 		dd.DrawShapes = true
 		dd.DrawJoints = true
-		dd.DrawShape = func(_ any, _ box3d.Transform, _ box3d.HexColor) bool {
+		dd.DrawShape = func(_ any, _ box3d.Transform, _ box3d.HexColor) {
 			drawnShapes++
-			return true
 		}
 		dd.DrawSegment = func(_, _ box3d.Pos, _ box3d.HexColor) { drawnSegments++ }
 		dd.DrawPoint = func(_ box3d.Pos, _ float32, _ box3d.HexColor) {}

@@ -379,14 +379,13 @@ func (m *model) makeBrailleDebugDraw(drawShapes, drawJoints, drawContacts, drawA
 	dd.DrawAABBs = drawAABBs
 	dd.DrawGraphColors = drawGraphColors
 
-	dd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) bool {
+	dd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) {
 		wf, _ := userShape.(*debugWireframe)
 		prio := uint8(4)
 		if wf != nil && (wf.kind == box3d.MeshShape || wf.kind == box3d.HeightFieldShape || wf.kind == box3d.CompoundShape) {
 			prio = uint8(kindStatic)
 		}
 		m.drawDebugWireframe(wf, xf, packColor(prio, brightenHexColor(color)))
-		return true
 	}
 	dd.DrawSegment = func(p1, p2 box3d.Pos, color box3d.HexColor) {
 		m.drawLine3DPacked(p1.Vec3(), p2.Vec3(), packColor(12, brightenHexColor(color)))

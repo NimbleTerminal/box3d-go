@@ -372,8 +372,8 @@ func validateMassData(md MassData) error {
 	return nil
 }
 
-func validateApplyWind(wind Vec3, drag, lift, maxSpeed float32) error {
-	if !isFiniteVec3(wind) || !isFinite32(drag) || !isFinite32(lift) || !isFinite32(maxSpeed) {
+func validateApplyWind(wind Vec3, drag, lift float32) error {
+	if !isFiniteVec3(wind) || !isFinite32(drag) || !isFinite32(lift) {
 		return ErrNonFinite
 	}
 	lu := currentLengthUnits()
@@ -383,8 +383,7 @@ func validateApplyWind(wind Vec3, drag, lift, maxSpeed float32) error {
 		math.Abs(float64(wind.Z)) > maxWind {
 		return ErrInvalidConfig
 	}
-	if drag < 0 || drag > 1.0e4 || math.Abs(float64(lift)) > 1.0e4 ||
-		maxSpeed < 0 || float64(maxSpeed) > 1.0e4*lu {
+	if drag < 0 || drag > 1.0e4 || math.Abs(float64(lift)) > 1.0e4 {
 		return ErrInvalidConfig
 	}
 	return nil

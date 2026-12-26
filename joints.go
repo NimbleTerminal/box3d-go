@@ -15,6 +15,13 @@ const (
 	SphericalJoint JointType = 6
 	WeldJoint      JointType = 7
 	WheelJoint     JointType = 8
+	// MoverJoint and PogoJoint are Box3D joint types that box3d-go cannot create or configure yet.
+	// They are named so Joint.Type never reports an unnamed value.
+	MoverJoint      JointType = 9
+	PogoJoint       JointType = 10
+	MotionLockJoint JointType = 11
+	// TireJoint is a Box3D joint type that box3d-go cannot create or configure yet.
+	TireJoint JointType = 12
 )
 
 // Property operation codes matching internal/box3dc/bridge_joints.h.
@@ -38,6 +45,10 @@ const (
 	jopBoolWheelSpinMotor       int32 = 52
 	jopBoolWheelSteering        int32 = 53
 	jopBoolWheelSteeringLimit   int32 = 54
+	jopBoolMotionLockLinearX    int32 = 60
+	jopBoolMotionLockLinearY    int32 = 61
+	jopBoolMotionLockLinearZ    int32 = 62
+	jopBoolMotionLockAngularXY  int32 = 63
 
 	jopF32LinearSeparation     int32 = 1
 	jopF32AngularSeparation    int32 = 2
@@ -401,7 +412,6 @@ func DefaultMotorJointDef() MotorJointDef {
 
 // PrismaticJointDef configures a 1-DOF linear slider joint along the local X-axis with optional spring,
 // translation limits, and motor (mirrors b3PrismaticJointDef).
-// Note: when anchoring a moving body to a StaticBody, BodyA must be the StaticBody and BodyB the moving body.
 type PrismaticJointDef struct {
 	Base              JointDef
 	EnableSpring      bool
@@ -479,7 +489,6 @@ func DefaultSphericalJointDef() SphericalJointDef {
 }
 
 // WeldJointDef configures a rigid or soft 6-DOF weld joint locking two bodies together (mirrors b3WeldJointDef).
-// Note: when welding a moving body to a StaticBody, BodyA must be the StaticBody and BodyB the moving body.
 type WeldJointDef struct {
 	Base                JointDef
 	LinearHertz         float32
@@ -531,6 +540,30 @@ func DefaultWheelJointDef() WheelJointDef {
 		SteeringHertz:          1.0,
 		SteeringDampingRatio:   0.7,
 		initialized:            true,
+	}
+}
+
+// MotionLockJointDef configures a joint that restricts BodyB's motion relative to BodyA to a point,
+// line, or plane, and can also be used to simulate 2D planar motion (mirrors b3MotionLockJointDef).
+// Every lock is expressed in the joint frame on BodyA (Base.LocalFrameA): the linear locks stop
+// relative translation along that frame's X, Y, and Z axes, and LockAngularXY leaves rotation about
+// that frame's Z axis as the only relative rotation. It replaces the per-body MotionLocks of Box3D
+// v0.1.0; to stop a body from rotating at all, use BodyDef.FixedRotation instead.
+type MotionLockJointDef struct {
+	Base          JointDef
+	LockLinearX   bool
+	LockLinearY   bool
+	LockLinearZ   bool
+	LockAngularXY bool
+	initialized   bool
+}
+
+// DefaultMotionLockJointDef returns Box3D's default MotionLockJointDef, with every lock disabled
+// (b3DefaultMotionLockJointDef).
+func DefaultMotionLockJointDef() MotionLockJointDef {
+	return MotionLockJointDef{
+		Base:        DefaultJointDef(),
+		initialized: true,
 	}
 }
 
@@ -734,7 +767,6 @@ func (w World) CreateMotorJoint(def MotorJointDef) (Joint, error) {
 }
 
 // CreatePrismaticJoint creates a PrismaticJoint in w from def (initialized via DefaultPrismaticJointDef; mirrors b3CreatePrismaticJoint).
-// Rejects non-static BodyA paired with StaticBody BodyB with ErrInvalidConfig (use BodyA as the static anchor).
 func (w World) CreatePrismaticJoint(def PrismaticJointDef) (Joint, error) {
 	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
 		return Joint{}, err
@@ -817,7 +849,6 @@ func (w World) CreateSphericalJoint(def SphericalJointDef) (Joint, error) {
 }
 
 // CreateWeldJoint creates a WeldJoint in w from def (initialized via DefaultWeldJointDef; mirrors b3CreateWeldJoint).
-// Rejects non-static BodyA paired with StaticBody BodyB with ErrInvalidConfig (use BodyA as the static anchor).
 func (w World) CreateWeldJoint(def WeldJointDef) (Joint, error) {
 	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
 		return Joint{}, err
@@ -872,6 +903,15 @@ func (w World) CreateWheelJoint(def WheelJointDef) (Joint, error) {
 		return Joint{}, ErrInvalidConfig
 	}
 	packed, st := backendCreateWheelJoint(w.Store(), def)
+	return finishJointCreate(w, packed, st, def.Base.UserData)
+}
+
+// CreateMotionLockJoint creates a MotionLockJoint in w from def (initialized via DefaultMotionLockJointDef; mirrors b3CreateMotionLockJoint).
+func (w World) CreateMotionLockJoint(def MotionLockJointDef) (Joint, error) {
+	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
+		return Joint{}, err
+	}
+	packed, st := backendCreateMotionLockJoint(w.Store(), def)
 	return finishJointCreate(w, packed, st, def.Base.UserData)
 }
 
@@ -1038,7 +1078,7 @@ func (j Joint) LinearSeparation() (float32, error) {
 }
 
 // AngularSeparation returns j's current angular constraint separation error in radians (b3Joint_GetAngularSeparation).
-// Note: upstream Box3D v0.1.0 does not implement angular separation for WheelJoint (returns ErrJointTypeMismatch).
+// Note: upstream Box3D does not implement angular separation for WheelJoint (returns ErrJointTypeMismatch).
 func (j Joint) AngularSeparation() (float32, error) {
 	return j.getF32(-1, jopF32AngularSeparation, true)
 }
@@ -1961,4 +2001,56 @@ func (j Joint) WheelSteeringAngle() (float32, error) {
 
 func (j Joint) WheelSteeringTorque() (float32, error) {
 	return j.getF32(WheelJoint, jopF32WheelSteerTorque, false)
+}
+
+// ---------------------------------------------------------------------------
+// 9. MotionLockJoint Type-Specific Methods (b3MotionLockJoint_*)
+// ---------------------------------------------------------------------------
+
+// motionLockLinearOp maps a joint frame A axis (0 = X, 1 = Y, 2 = Z) to its bridge property code.
+func motionLockLinearOp(axis int) (int32, bool) {
+	switch axis {
+	case 0:
+		return jopBoolMotionLockLinearX, true
+	case 1:
+		return jopBoolMotionLockLinearY, true
+	case 2:
+		return jopBoolMotionLockLinearZ, true
+	default:
+		return 0, false
+	}
+}
+
+// MotionLockEnableLinearLock locks or releases relative translation along one axis of the joint
+// frame on BodyA (axis 0 = X, 1 = Y, 2 = Z; mirrors b3MotionLockJoint_EnableLinearLock).
+// An axis outside [0, 2] returns ErrInvalidConfig.
+func (j Joint) MotionLockEnableLinearLock(axis int, flag bool) error {
+	op, ok := motionLockLinearOp(axis)
+	if !ok {
+		return ErrInvalidConfig
+	}
+	return j.setBool(MotionLockJoint, op, flag)
+}
+
+// MotionLockIsLinearLockEnabled reports whether relative translation along one axis of the joint
+// frame on BodyA is locked (axis 0 = X, 1 = Y, 2 = Z; mirrors b3MotionLockJoint_IsLinearLockEnabled).
+// An axis outside [0, 2] returns ErrInvalidConfig.
+func (j Joint) MotionLockIsLinearLockEnabled(axis int) (bool, error) {
+	op, ok := motionLockLinearOp(axis)
+	if !ok {
+		return false, ErrInvalidConfig
+	}
+	return j.getBool(MotionLockJoint, op, false)
+}
+
+// MotionLockEnableAngularLock locks or releases relative rotation about the X and Y axes of the
+// joint frame on BodyA, leaving rotation about its Z axis free (mirrors b3MotionLockJoint_EnableAngularLock).
+func (j Joint) MotionLockEnableAngularLock(flag bool) error {
+	return j.setBool(MotionLockJoint, jopBoolMotionLockAngularXY, flag)
+}
+
+// MotionLockIsAngularLockEnabled reports whether relative rotation about the X and Y axes of the
+// joint frame on BodyA is locked (mirrors b3MotionLockJoint_IsAngularLockEnabled).
+func (j Joint) MotionLockIsAngularLockEnabled() (bool, error) {
+	return j.getBool(MotionLockJoint, jopBoolMotionLockAngularXY, false)
 }

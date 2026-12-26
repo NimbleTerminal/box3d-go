@@ -45,8 +45,6 @@ func fromCSurfaceMaterial(m box3dc.SurfaceMaterial) SurfaceMaterial {
 func backendRunTask(fnPtr, ctxPtr uint64)              { box3dc.RunTask(fnPtr, ctxPtr) }
 func backendSetLengthUnitsPerMeter(lu float32)         { box3dc.SetLengthUnitsPerMeter(lu) }
 func backendGetLengthUnitsPerMeter() float32           { return box3dc.GetLengthUnitsPerMeter() }
-func backendSetStallThreshold(s float32)               { box3dc.SetStallThreshold(s) }
-func backendGetStallThreshold() float32                { return box3dc.GetStallThreshold() }
 func backendWorldCount() int                           { return box3dc.WorldCount() }
 func backendMaxWorldCount() int                        { return box3dc.GetMaxWorldCount() }
 func backendSetAssertEnabled(enable bool)              { box3dc.SetAssertEnabled(enable) }
@@ -198,6 +196,7 @@ func backendWorldGetCounters(wid uint32) (Counters, error) {
 		SATCacheHitCount:     int(c.SATCacheHitCount),
 		ByteCount:            int(c.ByteCount),
 		TaskCount:            int(c.TaskCount),
+		EnqueueCount:         int(c.EnqueueCount),
 		AwakeContactCount:    int(c.AwakeContactCount),
 		RecycledContactCount: int(c.RecycledContactCount),
 		DistanceIterations:   int(c.DistanceIterations),
@@ -277,36 +276,8 @@ func backendWorldExplode(wid uint32, def ExplosionDef) error {
 	return nil
 }
 
-func backendWorldRebuildStaticTree(wid uint32) error {
-	if !box3dc.WorldRebuildStaticTree(wid) {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
 func backendWorldDumpMemoryStats(wid uint32) error {
 	if !box3dc.WorldDumpMemoryStats(wid) {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDumpShapeBounds(wid uint32, bodyType int32) error {
-	if !box3dc.WorldDumpShapeBounds(wid, bodyType) {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDumpAwake(wid uint32) error {
-	if !box3dc.WorldDumpAwake(wid) {
-		return ErrInvalidWorld
-	}
-	return nil
-}
-
-func backendWorldDump(wid uint32) error {
-	if !box3dc.WorldDump(wid) {
 		return ErrInvalidWorld
 	}
 	return nil
@@ -416,8 +387,8 @@ func backendBodyGetWorldInverseRotationalInertia(packed uint64) (Matrix3, error)
 	return *(*Matrix3)(unsafe.Pointer(&m)), nil
 }
 
-func backendBodyGetLocalCenterOfMass(packed uint64) (Vec3, error) {
-	v, ok := box3dc.BodyGetLocalCenterOfMass(packed)
+func backendBodyGetLocalCenter(packed uint64) (Vec3, error) {
+	v, ok := box3dc.BodyGetLocalCenter(packed)
 	if !ok {
 		return Vec3{}, ErrInvalidBody
 	}
@@ -542,16 +513,16 @@ func backendBodyEnable(packed uint64) error {
 	return nil
 }
 
-func backendBodyGetMotionLocks(packed uint64) (uint8, error) {
-	m, ok := box3dc.BodyGetMotionLocks(packed)
+func backendBodyIsFixedRotation(packed uint64) (bool, error) {
+	v, ok := box3dc.BodyIsFixedRotation(packed)
 	if !ok {
-		return 0, ErrInvalidBody
+		return false, ErrInvalidBody
 	}
-	return m, nil
+	return v, nil
 }
 
-func backendBodySetMotionLocks(packed uint64, mask uint8) error {
-	switch box3dc.BodySetMotionLocks(packed, mask) {
+func backendBodySetFixedRotation(packed uint64, flag bool) error {
+	switch box3dc.BodySetFixedRotation(packed, flag) {
 	case box3dc.StatusOK:
 		return nil
 	case box3dc.StatusInvalidGeometry:
@@ -832,8 +803,8 @@ func backendShapeGetClosestPoint(packed uint64, t Vec3) (Vec3, error) {
 	}
 }
 
-func backendShapeApplyWind(packed uint64, wind Vec3, drag, lift, maxSpeed float32, wake bool) error {
-	if !box3dc.ShapeApplyWind(packed, wind.X, wind.Y, wind.Z, drag, lift, maxSpeed, wake) {
+func backendShapeApplyWind(packed uint64, wind Vec3, drag, lift float32, wake bool) error {
+	if !box3dc.ShapeApplyWind(packed, wind.X, wind.Y, wind.Z, drag, lift, wake) {
 		return ErrInvalidShape
 	}
 	return nil

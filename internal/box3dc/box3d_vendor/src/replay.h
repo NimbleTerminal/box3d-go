@@ -63,14 +63,17 @@ typedef struct b3RecDrawQuery
 } b3RecDrawQuery;
 
 // One slot in the preloaded geometry registry. Loaded from the trailing block before any
-// ops run; live pointer built lazily on first shape create that references the id.
+// ops run.
 typedef struct b3RegistrySlot
 {
 	b3GeometryKind kind;
 	int byteCount;
 	uint8_t* bytes; // raw bytes from the file (always freed at teardown)
-	void* live;		// reconstructed live object, freed after b3DestroyWorld
 } b3RegistrySlot;
+
+// This is used to simplify the scratch buffer lifetime. Names longer than this probably
+// indicate a bug.
+#define B3_MAX_NAME_LENGTH 256
 
 // Reader state threaded through the replay loop and all dispatch functions
 typedef struct b3RecReader
@@ -90,9 +93,9 @@ typedef struct b3RecReader
 	b3SurfaceMaterial* matScratch;
 	int matScratchCap;
 
-	// Scratch for string reads: rotating slots, valid until the next 4 STR reads
-	char strBufs[4][B3_BODY_NAME_LENGTH + 1];
-	int strNext;
+	// Scratch for string reads. Used by b3RecR_STR to pass names to b3BodyDef and b3ShapeDef.
+	char stringBuffers[4][B3_MAX_NAME_LENGTH + 1];
+	int nextString;
 
 	// Preloaded geometry registry
 	b3RegistrySlot* slots;
@@ -134,7 +137,7 @@ typedef struct b3RecKeyframe
 	int bodyIdCount;
 } b3RecKeyframe;
 
-struct b3RecPlayer
+typedef struct b3RecPlayer
 {
 	uint8_t* data; // owned copy of recording bytes
 	int size;
@@ -149,6 +152,9 @@ struct b3RecPlayer
 	int recordedWorkerCount; // worker count requested for the replay world
 	b3AABB bounds;			 // accumulated world bounds, decoded from the trailing record
 	bool atEnd;
+	// Indicates all ops for the step have been consumed up to the world step op. The next sub-step
+	// will clear this and perform the world step.
+	bool atPreStep;
 	int divergeFrame; // first frame that diverged, -1 until then
 
 	// Outliner body list, indexed by creation ordinal. Holes (null ids) mark destroyed bodies so
@@ -197,7 +203,7 @@ struct b3RecPlayer
 	// Pre-populated recording used by b3SerializeWorld during keyframe capture.
 	// Its registry mirrors rdr.slots so geometry ids stay stable.
 	b3Recording* keyframeRec;
-};
+} b3RecPlayer;
 
 // Read primitives
 uint8_t b3RecR_U8( b3RecReader* rdr );
@@ -226,12 +232,12 @@ uint32_t b3RecR_GEOMID( b3RecReader* rdr );
 b3Filter b3RecR_FILTER( b3RecReader* rdr );
 b3SurfaceMaterial b3RecR_MATERIAL( b3RecReader* rdr );
 b3MassData b3RecR_MASSDATA( b3RecReader* rdr );
-b3MotionLocks b3RecR_LOCKS( b3RecReader* rdr );
 const char* b3RecR_STR( b3RecReader* rdr );
 b3ExplosionDef b3RecR_EXPLOSIONDEF( b3RecReader* rdr );
 b3BodyDef b3RecR_BODYDEF( b3RecReader* rdr );
 b3ShapeDef b3RecR_SHAPEDEF( b3RecReader* rdr );
 b3ParallelJointDef b3RecR_PARALLELJOINTDEF( b3RecReader* rdr );
+b3MotionLockJointDef b3RecR_MOTIONLOCKJOINTDEF( b3RecReader* rdr );
 b3DistanceJointDef b3RecR_DISTANCEJOINTDEF( b3RecReader* rdr );
 b3FilterJointDef b3RecR_FILTERJOINTDEF( b3RecReader* rdr );
 b3MotorJointDef b3RecR_MOTORJOINTDEF( b3RecReader* rdr );
@@ -240,6 +246,9 @@ b3RevoluteJointDef b3RecR_REVOLUTEJOINTDEF( b3RecReader* rdr );
 b3SphericalJointDef b3RecR_SPHERICALJOINTDEF( b3RecReader* rdr );
 b3WeldJointDef b3RecR_WELDJOINTDEF( b3RecReader* rdr );
 b3WheelJointDef b3RecR_WHEELJOINTDEF( b3RecReader* rdr );
+b3MoverJointDef b3RecR_MOVERJOINTDEF( b3RecReader* rdr );
+b3PogoJointDef b3RecR_POGOJOINTDEF( b3RecReader* rdr );
+b3TireJointDef b3RecR_TIREJOINTDEF( b3RecReader* rdr );
 b3QueryFilter b3RecR_QUERYFILTER( b3RecReader* rdr );
 b3ShapeProxy b3RecR_SHAPEPROXY( b3RecReader* rdr );
 b3TreeStats b3RecR_TREESTATS( b3RecReader* rdr );
@@ -249,3 +258,6 @@ b3PlaneResult b3RecR_PLANERESULT( b3RecReader* rdr );
 // Grow the reader's hit scratch to at least n entries, preserving contents. n is bounded by the
 // file size since every recorded hit consumes at least one byte.
 void b3RecEnsureHits( b3RecReader* rdr, int n );
+
+// Get a geometry slot with kind validation.
+b3RegistrySlot* b3RecGetSlot( b3RecReader* rdr, uint32_t id, b3GeometryKind kind );

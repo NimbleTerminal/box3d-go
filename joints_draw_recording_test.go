@@ -106,14 +106,8 @@ func TestAllNineJointTypesAndJointEvents(t *testing.T) {
 		t.Fatalf("MotorSetLinearVelocity: %v", err)
 	}
 
-	// 5. PrismaticJoint (also verify (DynamicBody, StaticBody) rejection!)
+	// 5. PrismaticJoint (the (DynamicBody, StaticBody) order is covered by TestJointsAcceptStaticBodyB)
 	prBody := mkBody(box3d.DynamicBody, box3d.Pos{X: 5, Z: 5})
-	badPrDef := box3d.DefaultPrismaticJointDef()
-	badPrDef.Base.BodyA = prBody // DynamicBody as BodyA
-	badPrDef.Base.BodyB = anchor // StaticBody as BodyB -> upstream trap!
-	if _, err := w.CreatePrismaticJoint(badPrDef); !errors.Is(err, box3d.ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig for PrismaticJoint(Dynamic, Static), got %v", err)
-	}
 	prDef := box3d.DefaultPrismaticJointDef()
 	prDef.Base.BodyA = anchor
 	prDef.Base.BodyB = prBody
@@ -168,14 +162,8 @@ func TestAllNineJointTypesAndJointEvents(t *testing.T) {
 		t.Fatalf("SphericalSetConeLimit: %v", err)
 	}
 
-	// 8. WeldJoint (also verify (DynamicBody, StaticBody) rejection!)
+	// 8. WeldJoint (the (DynamicBody, StaticBody) order is covered by TestJointsAcceptStaticBodyB)
 	wBody := mkBody(box3d.DynamicBody, box3d.Pos{X: 8, Z: 5})
-	badWDef := box3d.DefaultWeldJointDef()
-	badWDef.Base.BodyA = wBody
-	badWDef.Base.BodyB = anchor
-	if _, err := w.CreateWeldJoint(badWDef); !errors.Is(err, box3d.ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig for WeldJoint(Dynamic, Static), got %v", err)
-	}
 	wDef := box3d.DefaultWeldJointDef()
 	wDef.Base.BodyA = anchor
 	wDef.Base.BodyB = wBody
@@ -251,6 +239,263 @@ func TestAllNineJointTypesAndJointEvents(t *testing.T) {
 	}
 	if _, err := dJoint.UserData(); !errors.Is(err, box3d.ErrInvalidJoint) {
 		t.Fatalf("expected ErrInvalidJoint on destroyed joint UserData, got %v", err)
+	}
+}
+
+// TestJointsAcceptStaticBodyB covers anchoring a moving BodyA to a static BodyB with a WeldJoint or a
+// PrismaticJoint. Box3D v0.1.0 asserted on that order, so box3d-go rejected it with ErrInvalidConfig;
+// upstream now solves it like every other joint type.
+func TestJointsAcceptStaticBodyB(t *testing.T) {
+	w := newZUpWorld(t, 1)
+
+	mkBody := func(bt box3d.BodyType, p box3d.Pos) box3d.Body {
+		t.Helper()
+		bdef := box3d.DefaultBodyDef()
+		bdef.Type = bt
+		bdef.Position = p
+		bdef.EnableSleep = false
+		b, err := w.CreateBody(bdef)
+		if err != nil {
+			t.Fatalf("CreateBody: %v", err)
+		}
+		if bt == box3d.DynamicBody {
+			if _, err := b.CreateSphereShape(box3d.DefaultShapeDef(), box3d.Sphere{Radius: 0.3}); err != nil {
+				t.Fatalf("CreateSphereShape: %v", err)
+			}
+		}
+		return b
+	}
+
+	anchor := mkBody(box3d.StaticBody, box3d.Pos{Z: 5})
+
+	// Welded to the anchor from the moving side: the frame on the anchor is the body's start pose.
+	welded := mkBody(box3d.DynamicBody, box3d.Pos{X: 2, Z: 5})
+	wDef := box3d.DefaultWeldJointDef()
+	wDef.Base.BodyA = welded
+	wDef.Base.BodyB = anchor
+	wDef.Base.LocalFrameB.P = box3d.Vec3{X: 2}
+	if _, err := w.CreateWeldJoint(wDef); err != nil {
+		t.Fatalf("CreateWeldJoint(Dynamic, Static): %v", err)
+	}
+
+	// On a slider whose axis is the moving body's local X axis, so gravity along -Z cannot move it.
+	slider := mkBody(box3d.DynamicBody, box3d.Pos{X: 4, Z: 5})
+	pDef := box3d.DefaultPrismaticJointDef()
+	pDef.Base.BodyA = slider
+	pDef.Base.BodyB = anchor
+	pDef.Base.LocalFrameB.P = box3d.Vec3{X: 4}
+	pJoint, err := w.CreatePrismaticJoint(pDef)
+	if err != nil {
+		t.Fatalf("CreatePrismaticJoint(Dynamic, Static): %v", err)
+	}
+
+	// A free body shows the scene really is under gravity.
+	free := mkBody(box3d.DynamicBody, box3d.Pos{X: 6, Z: 5})
+
+	for i := 0; i < 60; i++ {
+		if err := w.Step(1.0/60.0, 4); err != nil {
+			t.Fatalf("Step: %v", err)
+		}
+	}
+	for name, b := range map[string]box3d.Body{"welded": welded, "slider": slider} {
+		p, err := b.Position()
+		if err != nil {
+			t.Fatalf("%s Position: %v", name, err)
+		}
+		if math.Abs(float64(p.Z)-5) > 0.02 {
+			t.Fatalf("%s body anchored to a static BodyB drifted to z = %v, want 5", name, p.Z)
+		}
+	}
+	if p, err := free.Position(); err != nil || float64(p.Z) > 1 {
+		t.Fatalf("free body should have fallen, got z = %v, %v", p.Z, err)
+	}
+	if tr, err := pJoint.PrismaticTranslation(); err != nil || math.Abs(float64(tr)) > 0.02 {
+		t.Fatalf("PrismaticTranslation = %v, %v, want about 0", tr, err)
+	}
+}
+
+// TestMotionLockJoint covers the joint that replaced Box3D v0.1.0's per-body motion locks: linear
+// locks along the joint frame A axes, the angular XY lock, runtime toggling, and type checking.
+func TestMotionLockJoint(t *testing.T) {
+	w := newZUpWorld(t, 1)
+
+	// Record the whole scene so the joint's create and toggle calls are also checked through replay.
+	rec, err := box3d.NewRecording(0)
+	if err != nil {
+		t.Fatalf("NewRecording: %v", err)
+	}
+	defer func() { _ = rec.Destroy() }()
+	if err := w.StartRecording(rec); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+
+	mkBody := func(bt box3d.BodyType, p box3d.Pos) box3d.Body {
+		t.Helper()
+		bdef := box3d.DefaultBodyDef()
+		bdef.Type = bt
+		bdef.Position = p
+		bdef.EnableSleep = false
+		b, err := w.CreateBody(bdef)
+		if err != nil {
+			t.Fatalf("CreateBody: %v", err)
+		}
+		if bt == box3d.DynamicBody {
+			if _, err := b.CreateBoxShape(box3d.DefaultShapeDef(), box3d.NewBox(0.3, 0.2, 0.1)); err != nil {
+				t.Fatalf("CreateBoxShape: %v", err)
+			}
+		}
+		return b
+	}
+	step := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if err := w.Step(1.0/60.0, 4); err != nil {
+				t.Fatalf("Step: %v", err)
+			}
+		}
+	}
+
+	anchor := mkBody(box3d.StaticBody, box3d.Pos{})
+	body := mkBody(box3d.DynamicBody, box3d.Pos{Z: 5})
+
+	// Uninitialized defs are rejected like every other joint def.
+	if _, err := w.CreateMotionLockJoint(box3d.MotionLockJointDef{}); !errors.Is(err, box3d.ErrUninitializedDef) {
+		t.Fatalf("expected ErrUninitializedDef for a zero MotionLockJointDef, got %v", err)
+	}
+
+	// Joint frame A sits at the body's start position, so the locks hold it where it was created:
+	// gravity acts along -Z, which is locked, and tipping about X or Y is locked too.
+	def := box3d.DefaultMotionLockJointDef()
+	if def.LockLinearX || def.LockLinearY || def.LockLinearZ || def.LockAngularXY {
+		t.Fatalf("DefaultMotionLockJointDef should have every lock disabled, got %+v", def)
+	}
+	def.Base.BodyA = anchor
+	def.Base.BodyB = body
+	def.Base.LocalFrameA.P = box3d.Vec3{Z: 5}
+	def.Base.UserData = "planar-lock"
+	def.LockLinearZ = true
+	def.LockAngularXY = true
+	joint, err := w.CreateMotionLockJoint(def)
+	if err != nil {
+		t.Fatalf("CreateMotionLockJoint: %v", err)
+	}
+	if jt, err := joint.Type(); err != nil || jt != box3d.MotionLockJoint {
+		t.Fatalf("MotionLockJoint.Type = %v, %v", jt, err)
+	}
+	if ud, err := joint.UserData(); err != nil || ud != "planar-lock" {
+		t.Fatalf("MotionLockJoint.UserData = %v, %v", ud, err)
+	}
+	for axis, want := range []bool{false, false, true} {
+		if got, err := joint.MotionLockIsLinearLockEnabled(axis); err != nil || got != want {
+			t.Fatalf("MotionLockIsLinearLockEnabled(%d) = %v, %v, want %v", axis, got, err, want)
+		}
+	}
+	if got, err := joint.MotionLockIsAngularLockEnabled(); err != nil || !got {
+		t.Fatalf("MotionLockIsAngularLockEnabled = %v, %v, want true", got, err)
+	}
+
+	// Out-of-range axes and cross-type calls return errors instead of reaching upstream asserts.
+	for _, axis := range []int{-1, 3} {
+		if err := joint.MotionLockEnableLinearLock(axis, true); !errors.Is(err, box3d.ErrInvalidConfig) {
+			t.Fatalf("MotionLockEnableLinearLock(%d) = %v, want ErrInvalidConfig", axis, err)
+		}
+		if _, err := joint.MotionLockIsLinearLockEnabled(axis); !errors.Is(err, box3d.ErrInvalidConfig) {
+			t.Fatalf("MotionLockIsLinearLockEnabled(%d) = %v, want ErrInvalidConfig", axis, err)
+		}
+	}
+	if _, err := joint.RevoluteAngle(); !errors.Is(err, box3d.ErrJointTypeMismatch) {
+		t.Fatalf("expected ErrJointTypeMismatch calling RevoluteAngle on MotionLockJoint, got %v", err)
+	}
+	other := mkBody(box3d.DynamicBody, box3d.Pos{X: 4, Z: 5})
+	fDef := box3d.DefaultFilterJointDef()
+	fDef.Base.BodyA = anchor
+	fDef.Base.BodyB = other
+	fJoint, err := w.CreateFilterJoint(fDef)
+	if err != nil {
+		t.Fatalf("CreateFilterJoint: %v", err)
+	}
+	if err := fJoint.MotionLockEnableAngularLock(true); !errors.Is(err, box3d.ErrJointTypeMismatch) {
+		t.Fatalf("expected ErrJointTypeMismatch calling MotionLockEnableAngularLock on FilterJoint, got %v", err)
+	}
+	if _, err := fJoint.MotionLockIsLinearLockEnabled(0); !errors.Is(err, box3d.ErrJointTypeMismatch) {
+		t.Fatalf("expected ErrJointTypeMismatch calling MotionLockIsLinearLockEnabled on FilterJoint, got %v", err)
+	}
+
+	// Push along the free X axis and try to tip the body about X: it should slide in X, stay at
+	// its Z height under gravity, and stay upright.
+	if err := body.ApplyLinearImpulseToCenter(box3d.Vec3{X: 60}, true); err != nil {
+		t.Fatalf("ApplyLinearImpulseToCenter: %v", err)
+	}
+	if err := body.ApplyAngularImpulse(box3d.Vec3{X: 2}, true); err != nil {
+		t.Fatalf("ApplyAngularImpulse: %v", err)
+	}
+	step(60)
+	xf, err := body.Transform()
+	if err != nil {
+		t.Fatalf("Transform: %v", err)
+	}
+	if math.Abs(float64(xf.P.Z)-5) > 0.02 {
+		t.Fatalf("Z-locked body drifted to z = %v, want 5", xf.P.Z)
+	}
+	if float64(xf.P.X) < 0.5 {
+		t.Fatalf("body should slide along the free X axis, got x = %v", xf.P.X)
+	}
+	if tilt := xf.Q.RotateVector(box3d.Vec3{Z: 1}); tilt.Z < 0.999 {
+		t.Fatalf("angular XY lock should keep the body upright, local Z axis is now %+v", tilt)
+	}
+	if sep, err := joint.LinearSeparation(); err != nil || !(sep >= 0) {
+		t.Fatalf("LinearSeparation = %v, %v", sep, err)
+	}
+	if sep, err := joint.AngularSeparation(); err != nil || math.Abs(float64(sep)) > 0.02 {
+		t.Fatalf("AngularSeparation = %v, %v, want about 0", sep, err)
+	}
+
+	// Releasing the Z lock lets gravity take over; releasing the angular lock lets it tip.
+	if err := joint.MotionLockEnableLinearLock(2, false); err != nil {
+		t.Fatalf("MotionLockEnableLinearLock(2, false): %v", err)
+	}
+	if got, err := joint.MotionLockIsLinearLockEnabled(2); err != nil || got {
+		t.Fatalf("MotionLockIsLinearLockEnabled(2) after release = %v, %v, want false", got, err)
+	}
+	if err := joint.MotionLockEnableAngularLock(false); err != nil {
+		t.Fatalf("MotionLockEnableAngularLock(false): %v", err)
+	}
+	if got, err := joint.MotionLockIsAngularLockEnabled(); err != nil || got {
+		t.Fatalf("MotionLockIsAngularLockEnabled after release = %v, %v, want false", got, err)
+	}
+	if err := body.ApplyAngularImpulse(box3d.Vec3{X: 2}, true); err != nil {
+		t.Fatalf("ApplyAngularImpulse: %v", err)
+	}
+	step(30)
+	xf, err = body.Transform()
+	if err != nil {
+		t.Fatalf("Transform: %v", err)
+	}
+	if float64(xf.P.Z) > 4.5 {
+		t.Fatalf("body should fall once the Z lock is released, got z = %v", xf.P.Z)
+	}
+	if tilt := xf.Q.RotateVector(box3d.Vec3{Z: 1}); tilt.Z > 0.99 {
+		t.Fatalf("body should tip once the angular lock is released, local Z axis is still %+v", tilt)
+	}
+
+	// A destroyed joint reports an error instead of reaching upstream asserts.
+	if err := joint.Destroy(true); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if err := joint.MotionLockEnableLinearLock(0, true); !errors.Is(err, box3d.ErrInvalidJoint) {
+		t.Fatalf("expected ErrInvalidJoint on a destroyed MotionLockJoint, got %v", err)
+	}
+
+	step(5)
+	if err := w.StopRecording(); err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	recBytes, err := rec.Bytes()
+	if err != nil {
+		t.Fatalf("rec.Bytes: %v", err)
+	}
+	if valid, err := box3d.ValidateReplay(recBytes, 1); err != nil || !valid {
+		t.Fatalf("ValidateReplay of the motion-lock scene = %v, %v, want true", valid, err)
 	}
 }
 
@@ -345,12 +590,11 @@ func TestDebugDrawRecordingAndRecPlayer(t *testing.T) {
 	dd.DrawBodyNames = true
 	dd.DrawContacts = true
 	dd.DrawContactNormals = true
-	dd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) bool {
+	dd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) {
 		shapeDraws++
 		if err := w.EnableSleeping(false); errors.Is(err, box3d.ErrWorldLocked) {
 			drawMutLockOK = true
 		}
-		return true
 	}
 	dd.DrawBounds = func(aabb box3d.AABB, color box3d.HexColor) { boundsDraws++ }
 	dd.DrawTransform = func(xf box3d.Transform) { xformDraws++ }
@@ -389,6 +633,21 @@ func TestDebugDrawRecordingAndRecPlayer(t *testing.T) {
 	binary.LittleEndian.PutUint32(badHdr[12:16], math.Float32bits(float32(math.Inf(1))))
 	if _, err := box3d.ValidateReplay(badHdr, 1); !errors.Is(err, box3d.ErrNonFinite) {
 		t.Fatalf("expected ErrNonFinite for +Inf header lengthScale, got %v", err)
+	}
+
+	// A recording written by Box3D v0.1.0 carries format version 2.2, which this Box3D no longer reads.
+	// Every way of opening one must return an error instead of reaching an upstream assert.
+	oldHdr := append([]byte(nil), recBytes...)
+	binary.LittleEndian.PutUint16(oldHdr[4:6], 2)
+	binary.LittleEndian.PutUint16(oldHdr[6:8], 2)
+	if _, err := box3d.ValidateReplay(oldHdr, 1); !errors.Is(err, box3d.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig from ValidateReplay on a v2.2 recording, got %v", err)
+	}
+	if _, err := box3d.NewRecPlayer(oldHdr, 1); !errors.Is(err, box3d.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig from NewRecPlayer on a v2.2 recording, got %v", err)
+	}
+	if _, err := box3d.LoadRecordingFromBytes(oldHdr); !errors.Is(err, box3d.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig from LoadRecordingFromBytes on a v2.2 recording, got %v", err)
 	}
 
 	valid, err := box3d.ValidateReplay(recBytes, 2)
@@ -465,7 +724,7 @@ func TestDebugDrawRecordingAndRecPlayer(t *testing.T) {
 	pw, _ = player.World()
 	pdd := box3d.DefaultDebugDraw()
 	pdd.DrawShapes = true
-	pdd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) bool { return true }
+	pdd.DrawShape = func(userShape any, xf box3d.Transform, color box3d.HexColor) {}
 	if err := pw.Draw(&pdd, box3d.AllMaskBits); err != nil {
 		t.Fatalf("replay World.Draw: %v", err)
 	}
@@ -612,11 +871,11 @@ func TestDoublePrecisionGoldenTrace(t *testing.T) {
 		tick int
 		hash uint64
 	}{
-		{tick: 30, hash: 0xac3cab2776948522},
-		{tick: 60, hash: 0x0b210a98d09d79fc},
-		{tick: 120, hash: 0x371616a0fd17c193},
-		{tick: 180, hash: 0x9501906dbcecc079},
-		{tick: 300, hash: 0xf6ea07178d8babbd},
+		{tick: 30, hash: 0x6061b0f8c15bb285},
+		{tick: 60, hash: 0x5e29703f979582e4},
+		{tick: 120, hash: 0xede33251dfe5543c},
+		{tick: 180, hash: 0xfb06db555eda2bf7},
+		{tick: 300, hash: 0xaf7389ac848f0160},
 	}
 
 	nextIdx := 0

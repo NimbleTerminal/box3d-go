@@ -21,8 +21,8 @@ var (
 	_ [68 - unsafe.Sizeof(Sweep{})]byte
 	_ [unsafe.Sizeof(SATCache{}) - 8]byte
 	_ [8 - unsafe.Sizeof(SATCache{})]byte
-	_ [unsafe.Sizeof(LocalManifoldPoint{}) - 24]byte
-	_ [24 - unsafe.Sizeof(LocalManifoldPoint{})]byte
+	_ [unsafe.Sizeof(LocalManifoldPoint{}) - 32]byte
+	_ [32 - unsafe.Sizeof(LocalManifoldPoint{})]byte
 )
 
 type wasmQCExports struct {
@@ -105,9 +105,9 @@ type wasmQCExports struct {
 	collideCapsules           js.Value
 	collideHullAndCapsule     js.Value
 	collideHulls              js.Value
-	collideSphereAndTriangle  js.Value
-	collideCapsuleAndTriangle js.Value
-	collideHullAndTriangle    js.Value
+	collideTriangleAndSphere  js.Value
+	collideTriangleAndCapsule js.Value
+	collideTriangleAndHull    js.Value
 }
 
 var (
@@ -191,9 +191,9 @@ func b3wasmQC() (*wasmExports, *wasmQCExports) {
 			collideCapsules:           mod.Get("box3d_wasm_collide_capsules"),
 			collideHullAndCapsule:     mod.Get("box3d_wasm_collide_hull_and_capsule"),
 			collideHulls:              mod.Get("box3d_wasm_collide_hulls"),
-			collideSphereAndTriangle:  mod.Get("box3d_wasm_collide_sphere_and_triangle"),
-			collideCapsuleAndTriangle: mod.Get("box3d_wasm_collide_capsule_and_triangle"),
-			collideHullAndTriangle:    mod.Get("box3d_wasm_collide_hull_and_triangle"),
+			collideTriangleAndSphere:  mod.Get("box3d_wasm_collide_triangle_and_sphere"),
+			collideTriangleAndCapsule: mod.Get("box3d_wasm_collide_triangle_and_capsule"),
+			collideTriangleAndHull:    mod.Get("box3d_wasm_collide_triangle_and_hull"),
 		}
 	})
 	return e, &wxQC
@@ -319,34 +319,34 @@ func qcReadBodyCastResult(e *wasmExports, q *wasmQCExports, worldGen uint16) Bod
 	}
 }
 
+// qcReadLocalManifold decodes a box3d_local_manifold at wasmQCBuf[16:]: a 40-byte header
+// (normal, triangleNormal, pointCount, triangleIndex, feature, reserved) and 32-byte points.
 func qcReadLocalManifold(e *wasmExports, q *wasmQCExports) LocalManifold {
-	// Read header at [16..72] first to find exact pointCount!
-	q.readBuf(e, 72)
-	cnt := int(qcGetI32(16 + 24))
+	const (
+		base    = 16
+		hdrSize = 40
+		ptSize  = 32
+	)
+	// Read the header first to find the exact pointCount.
+	q.readBuf(e, base+hdrSize)
+	cnt := int(qcGetI32(base + 24))
 	if cnt < 0 {
 		cnt = 0
 	} else if cnt > 64 {
 		cnt = 64
 	}
-	if cnt > 0 {
-		q.readBuf(e, 72+cnt*24)
-	}
 	var pts []LocalManifoldPoint
 	if cnt > 0 {
+		q.readBuf(e, base+hdrSize+cnt*ptSize)
 		pts = make([]LocalManifoldPoint, cnt)
-		copy(unsafe.Slice((*byte)(unsafe.Pointer(&pts[0])), cnt*24), wasmQCBuf[72:72+cnt*24])
+		copy(unsafe.Slice((*byte)(unsafe.Pointer(&pts[0])), cnt*ptSize), wasmQCBuf[base+hdrSize:base+hdrSize+cnt*ptSize])
 	}
 	return LocalManifold{
-		Normal:          qcGetVec3(16 + 0),
-		TriangleNormal:  qcGetVec3(16 + 12),
-		Points:          pts,
-		TriangleIndex:   qcGetI32(16 + 28),
-		I1:              qcGetI32(16 + 32),
-		I2:              qcGetI32(16 + 36),
-		I3:              qcGetI32(16 + 40),
-		SquaredDistance: qcGetF32(16 + 44),
-		Feature:         TriangleFeature(qcGetI32(16 + 48)),
-		TriangleFlags:   MeshEdgeFlags(qcGetI32(16 + 52)),
+		Normal:         qcGetVec3(base + 0),
+		TriangleNormal: qcGetVec3(base + 12),
+		Points:         pts,
+		TriangleIndex:  qcGetI32(base + 28),
+		Feature:        TriangleFeature(qcGetI32(base + 32)),
 	}
 }
 
@@ -719,9 +719,9 @@ func backendTreeGetInfo(slot int32) (treeInfo, bool) {
 	}, true
 }
 
-func backendTreeValidate(slot int32, requireNoEnlarged bool) bool {
+func backendTreeValidate(slot int32, requireNoMoved bool) bool {
 	_, q := b3wasmQC()
-	return q.treeValidate.Invoke(int(slot), boolInt(requireNoEnlarged)).Int() != 0
+	return q.treeValidate.Invoke(int(slot), boolInt(requireNoMoved)).Int() != 0
 }
 
 func backendTreeBytes(slot int32) ([]byte, bool) {
@@ -1193,27 +1193,27 @@ func backendCollideHulls(hullSlotA, hullSlotB int32, xfBtoA LocalTransform, cach
 	return m, true
 }
 
-func backendCollideSphereAndTriangle(sA Sphere, triB [3]Vec3) LocalManifold {
+func backendCollideTriangleAndSphere(triA [3]Vec3, sB Sphere) LocalManifold {
 	e, q := b3wasmQC()
-	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triB[0])), 36))
+	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triA[0])), 36))
 	q.writeBuf(e, 36)
-	q.collideSphereAndTriangle.Invoke(float64(sA.Center.X), float64(sA.Center.Y), float64(sA.Center.Z), float64(sA.Radius))
+	q.collideTriangleAndSphere.Invoke(float64(sB.Center.X), float64(sB.Center.Y), float64(sB.Center.Z), float64(sB.Radius))
 	return qcReadLocalManifold(e, q)
 }
 
-func backendCollideCapsuleAndTriangle(cA Capsule, triB [3]Vec3, cache *SimplexCache) LocalManifold {
+func backendCollideTriangleAndCapsule(triA [3]Vec3, cB Capsule, cache *SimplexCache) LocalManifold {
 	e, q := b3wasmQC()
-	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triB[0])), 36))
+	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triA[0])), 36))
 	if cache != nil {
 		copy(wasmQCBuf[36:52], unsafe.Slice((*byte)(unsafe.Pointer(cache)), 16))
 	} else {
 		clear(wasmQCBuf[36:52])
 	}
 	q.writeBuf(e, 52)
-	q.collideCapsuleAndTriangle.Invoke(
-		float64(cA.Center1.X), float64(cA.Center1.Y), float64(cA.Center1.Z),
-		float64(cA.Center2.X), float64(cA.Center2.Y), float64(cA.Center2.Z),
-		float64(cA.Radius),
+	q.collideTriangleAndCapsule.Invoke(
+		float64(cB.Center1.X), float64(cB.Center1.Y), float64(cB.Center1.Z),
+		float64(cB.Center2.X), float64(cB.Center2.Y), float64(cB.Center2.Z),
+		float64(cB.Radius),
 	)
 	m := qcReadLocalManifold(e, q)
 	if cache != nil {
@@ -1222,16 +1222,16 @@ func backendCollideCapsuleAndTriangle(cA Capsule, triB [3]Vec3, cache *SimplexCa
 	return m
 }
 
-func backendCollideHullAndTriangle(hullSlotA int32, triB [3]Vec3, triangleFlags int32, cache *SATCache) (LocalManifold, bool) {
+func backendCollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculative bool, cache *SATCache) (LocalManifold, bool) {
 	e, q := b3wasmQC()
-	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triB[0])), 36))
+	copy(wasmQCBuf[:36], unsafe.Slice((*byte)(unsafe.Pointer(&triA[0])), 36))
 	if cache != nil {
 		copy(wasmQCBuf[36:44], unsafe.Slice((*byte)(unsafe.Pointer(cache)), 8))
 	} else {
 		clear(wasmQCBuf[36:44])
 	}
 	q.writeBuf(e, 44)
-	if q.collideHullAndTriangle.Invoke(int(hullSlotA), int(triangleFlags)).Int() == 0 {
+	if q.collideTriangleAndHull.Invoke(int(hullSlotB), boolInt(enableSpeculative)).Int() == 0 {
 		return LocalManifold{}, false
 	}
 	m := qcReadLocalManifold(e, q)

@@ -129,25 +129,25 @@ typedef struct box3d_local_manifold_point {
 	uint8_t owner2;
 	uint8_t index2;
 	int32_t triangleIndex;
+	int32_t triangleFeature; // b3TriangleFeature
+	uint8_t meshFlags;       // b3MeshContactFlags
+	uint8_t pad[3];
 } box3d_local_manifold_point;
 
-_Static_assert(sizeof(box3d_local_manifold_point) == 24, "box3d_local_manifold_point size mismatch");
+_Static_assert(sizeof(box3d_local_manifold_point) == 32, "box3d_local_manifold_point size mismatch");
 
 typedef struct box3d_local_manifold {
 	box3d_vec3 normal;
 	box3d_vec3 triangleNormal;
 	int32_t pointCount;
 	int32_t triangleIndex;
-	int32_t i1;
-	int32_t i2;
-	int32_t i3;
-	float squaredDistance;
 	int32_t feature;
-	int32_t triangleFlags;
+	int32_t reserved;
 	box3d_local_manifold_point points[64];
 } box3d_local_manifold;
 
-_Static_assert(sizeof(box3d_local_manifold) == 1592, "box3d_local_manifold size mismatch");
+// 40-byte header followed by 64 points of 32 bytes each.
+_Static_assert(sizeof(box3d_local_manifold) == 2088, "box3d_local_manifold size mismatch");
 
 typedef struct box3d_tree_info {
 	box3d_aabb rootBounds;
@@ -278,7 +278,7 @@ bool box3d_tree_ray_cast(int32_t slot, float ox, float oy, float oz, float tx, f
 bool box3d_tree_box_cast(int32_t slot, const box3d_aabb* box, float tx, float ty, float tz, float maxFraction, uint64_t maskBits, bool requireAllBits, int32_t callSlot, box3d_tree_stats* outStats);
 int32_t box3d_tree_rebuild(int32_t slot, bool fullBuild);
 bool box3d_tree_get_info(int32_t slot, box3d_tree_info* outInfo);
-bool box3d_tree_validate(int32_t slot, bool requireNoEnlarged);
+bool box3d_tree_validate(int32_t slot, bool requireNoMoved);
 int32_t box3d_tree_read_bytes(int32_t slot, uint8_t* outBytes, int32_t capacity);
 bool box3d_tree_load_bytes_at(int32_t slot, const uint8_t* bytes, int32_t byteCount, float scale);
 
@@ -390,23 +390,23 @@ bool box3d_collide_hulls(
 	box3d_local_manifold* out
 );
 
-void box3d_collide_sphere_and_triangle(
-	float ax, float ay, float az, float ar,
-	const box3d_vec3 triB[3],
+void box3d_collide_triangle_and_sphere(
+	const box3d_vec3 triA[3],
+	float bx, float by, float bz, float br,
 	box3d_local_manifold* out
 );
 
-void box3d_collide_capsule_and_triangle(
-	float a1x, float a1y, float a1z, float a2x, float a2y, float a2z, float ar,
-	const box3d_vec3 triB[3],
+void box3d_collide_triangle_and_capsule(
+	const box3d_vec3 triA[3],
+	float b1x, float b1y, float b1z, float b2x, float b2y, float b2z, float br,
 	box3d_simplex_cache* inoutCache,
 	box3d_local_manifold* out
 );
 
-bool box3d_collide_hull_and_triangle(
-	int32_t hullSlotA,
-	const box3d_vec3 triB[3],
-	int32_t triangleFlags,
+bool box3d_collide_triangle_and_hull(
+	const box3d_vec3 triA[3],
+	int32_t hullSlotB,
+	bool enableSpeculative,
 	box3d_sat_cache* inoutCache,
 	box3d_local_manifold* out
 );

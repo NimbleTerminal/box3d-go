@@ -159,7 +159,8 @@ int32_t box3d_wasm_is_double_precision(void) {
 
 BOX3D_WASM_EXPORT("box3d_wasm_get_byte_count")
 int32_t box3d_wasm_get_byte_count(void) {
-	return box3d_get_byte_count();
+	/* wasm32 linear memory is below 4 GiB, so the live byte count always fits in int32. */
+	return (int32_t)box3d_get_byte_count();
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_create_world")
@@ -292,12 +293,7 @@ int32_t box3d_wasm_create_body(uint32_t packedWorldId) {
 	def.angularDamping = box3d_read_f32(76);
 	def.gravityScale = box3d_read_f32(80);
 	def.sleepThreshold = box3d_read_f32(84);
-	def.lockLinearX = g_wasm_scratch[88] != 0;
-	def.lockLinearY = g_wasm_scratch[89] != 0;
-	def.lockLinearZ = g_wasm_scratch[90] != 0;
-	def.lockAngularX = g_wasm_scratch[91] != 0;
-	def.lockAngularY = g_wasm_scratch[92] != 0;
-	def.lockAngularZ = g_wasm_scratch[93] != 0;
+	def.fixedRotation = g_wasm_scratch[88] != 0; /* bytes 89..93 are unused */
 	def.enableSleep = g_wasm_scratch[94] != 0;
 	def.isAwake = g_wasm_scratch[95] != 0;
 	def.isBullet = g_wasm_scratch[96] != 0;
@@ -358,10 +354,10 @@ int32_t box3d_wasm_body_set_target_transform(uint32_t hi, uint32_t lo, double px
 	return box3d_body_set_target_transform(box3d_pack_u64(hi, lo), (box3d_pos_scalar)px, (box3d_pos_scalar)py, (box3d_pos_scalar)pz, qx, qy, qz, qw, dt, wake != 0) ? 1 : 0;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_body_get_world_center_of_mass")
-int32_t box3d_wasm_body_get_world_center_of_mass(uint32_t hi, uint32_t lo) {
+BOX3D_WASM_EXPORT("box3d_wasm_body_get_world_center")
+int32_t box3d_wasm_body_get_world_center(uint32_t hi, uint32_t lo) {
 	box3d_pos_scalar px = 0, py = 0, pz = 0;
-	if (!box3d_body_get_world_center_of_mass(box3d_pack_u64(hi, lo), &px, &py, &pz)) {
+	if (!box3d_body_get_world_center(box3d_pack_u64(hi, lo), &px, &py, &pz)) {
 		return 0;
 	}
 	box3d_write_f64(0, (double)px);

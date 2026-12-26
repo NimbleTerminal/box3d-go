@@ -41,7 +41,7 @@ type RecQueryInfo struct {
 	Type         int32
 	HitCount     int32
 	Pad          int32
-	Name         [48]byte
+	Name         [72]byte
 }
 
 type RecQueryHit struct {

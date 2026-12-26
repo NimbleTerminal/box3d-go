@@ -99,15 +99,6 @@ func TestBaseTimersHashAndLengthUnits(t *testing.T) {
 		t.Fatalf("unexpected Hash results: %d vs %d", h1, h2)
 	}
 
-	origST := box3d.GetStallThreshold()
-	if err := box3d.SetStallThreshold(0.25); err != nil {
-		t.Fatalf("SetStallThreshold: %v", err)
-	}
-	if got := box3d.GetStallThreshold(); math.Abs(float64(got-0.25)) > 1e-6 {
-		t.Fatalf("GetStallThreshold = %v, want 0.25", got)
-	}
-	_ = box3d.SetStallThreshold(origST)
-
 	origLU := box3d.GetLengthUnitsPerMeter()
 	defer func() { _ = box3d.SetLengthUnitsPerMeter(origLU) }()
 	if err := box3d.SetLengthUnitsPerMeter(-1); !errors.Is(err, box3d.ErrInvalidConfig) {
@@ -450,13 +441,22 @@ func TestWorldBodyShapeExtensionsAndCallbacks(t *testing.T) {
 	if b, err := body.IsBullet(); err != nil || !b {
 		t.Fatalf("IsBullet = %v, %v", b, err)
 	}
-	if err := body.SetMotionLocks(box3d.MotionLocks{AngularZ: true}); err != nil {
-		t.Fatalf("SetMotionLocks: %v", err)
+	if fixed, err := body.IsFixedRotation(); err != nil || fixed {
+		t.Fatalf("IsFixedRotation before = %v, %v", fixed, err)
 	}
-	if ml, err := body.MotionLocks(); err != nil || !ml.AngularZ || ml.LinearX {
-		t.Fatalf("MotionLocks = %+v, %v", ml, err)
+	if err := body.SetFixedRotation(true); err != nil {
+		t.Fatalf("SetFixedRotation(true): %v", err)
 	}
-	if err := sphShape.ApplyWind(box3d.Vec3{X: 10}, 0.5, 0.1, 50, true); err != nil {
+	if fixed, err := body.IsFixedRotation(); err != nil || !fixed {
+		t.Fatalf("IsFixedRotation after = %v, %v", fixed, err)
+	}
+	if av, err := body.AngularVelocity(); err != nil || av != (box3d.Vec3{}) {
+		t.Fatalf("AngularVelocity after SetFixedRotation(true) = %+v, %v", av, err)
+	}
+	if err := body.SetFixedRotation(false); err != nil {
+		t.Fatalf("SetFixedRotation(false): %v", err)
+	}
+	if err := sphShape.ApplyWind(box3d.Vec3{X: 10}, 0.5, 0.1, true); err != nil {
 		t.Fatalf("ApplyWind: %v", err)
 	}
 	if cp, err := sphShape.ClosestPoint(box3d.Vec3{Z: 5}); err != nil || cp.Z <= 1.0 {
@@ -486,7 +486,7 @@ func TestWorldBodyShapeExtensionsAndCallbacks(t *testing.T) {
 		t.Fatalf("expected friction(%d), restitution(%d), and preSolve(%d) callbacks", frictionMixCalls.Load(), restMixCalls.Load(), preSolveCalls.Load())
 	}
 
-	// Explode, Counters, Profile, MaxCapacity, Bounds, RebuildStaticTree.
+	// Explode, Counters, Profile, MaxCapacity, Bounds.
 	exp := box3d.DefaultExplosionDef()
 	exp.Position = box3d.Pos{Z: 0}
 	exp.Radius = 5
@@ -506,9 +506,6 @@ func TestWorldBodyShapeExtensionsAndCallbacks(t *testing.T) {
 	}
 	if _, err := w.Bounds(); err != nil {
 		t.Fatalf("Bounds: %v", err)
-	}
-	if err := w.RebuildStaticTree(); err != nil {
-		t.Fatalf("RebuildStaticTree: %v", err)
 	}
 
 	// Destroying body cleans up shape and body UserData.

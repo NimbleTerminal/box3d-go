@@ -45,8 +45,8 @@ func addStaticGround(t *testing.T, w box3d.World) box3d.Body {
 
 func TestVersionAndPrecision(t *testing.T) {
 	v := box3d.GetVersion()
-	if v.Major != 0 || v.Minor != 1 || v.Revision != 0 {
-		t.Fatalf("unexpected Box3D version: %+v, want 0.1.0", v)
+	if v.Major != 0 || v.Minor != 2 || v.Revision != 0 {
+		t.Fatalf("unexpected Box3D version: %+v, want 0.2.0", v)
 	}
 	wantDouble := box3d.HugeCoord > 1.0e6
 	if box3d.IsDoublePrecision() != wantDouble {
@@ -979,11 +979,11 @@ func TestCrossCompilerGoldenTrace(t *testing.T) {
 		tick int
 		hash uint64
 	}{
-		{tick: 30, hash: 0xa52857a14c3b0758},
-		{tick: 60, hash: 0xa828810fc572ba68},
-		{tick: 120, hash: 0x6ed117715b653493},
-		{tick: 180, hash: 0x51758372049da6d5},
-		{tick: 300, hash: 0x4864a89cf405f5cc},
+		{tick: 30, hash: 0xf2fc1a63379dd21c},
+		{tick: 60, hash: 0x73e076ce95bc76b9},
+		{tick: 120, hash: 0xcb42a5a7267b2a0a},
+		{tick: 180, hash: 0x43d6d95eb8b4b12d},
+		{tick: 300, hash: 0x1ab37c051c60dba7},
 	}
 
 	nextIdx := 0
@@ -1005,12 +1005,12 @@ func TestCrossCompilerGoldenTrace(t *testing.T) {
 
 	// Also verify exact final IEEE-754 float32 position bits on body 0 and body 11.
 	const (
-		wantB0X  uint32 = 0xc093de06
-		wantB0Y  uint32 = 0xc0c5e956
-		wantB0Z  uint32 = 0x3ee61c73
-		wantB11X uint32 = 0x3fec51ea
-		wantB11Y uint32 = 0x40719acf
-		wantB11Z uint32 = 0x3eb328d8
+		wantB0X  uint32 = 0xc058b95c
+		wantB0Y  uint32 = 0xc06a8a58
+		wantB0Z  uint32 = 0x3ee64da1
+		wantB11X uint32 = 0x3fef92ce
+		wantB11Y uint32 = 0xbf9611bf
+		wantB11Z uint32 = 0x3eb328f2
 	)
 	if got := math.Float32bits(float32(xfs[0].P.X)); got != wantB0X {
 		t.Fatalf("body 0 final P.X bits: got %#x, want %#x", got, wantB0X)
@@ -1032,10 +1032,10 @@ func TestCrossCompilerGoldenTrace(t *testing.T) {
 	}
 }
 
-func TestBodySetTargetTransformAndWorldCenterOfMass(t *testing.T) {
+func TestBodySetTargetTransformAndWorldCenter(t *testing.T) {
 	w := newZUpWorld(t, 1)
 
-	// 1. Offset shape on a dynamic body shifts WorldCenterOfMass away from body origin.
+	// 1. Offset shape on a dynamic body shifts WorldCenter away from body origin.
 	dynDef := box3d.DefaultBodyDef()
 	dynDef.Type = box3d.DynamicBody
 	dynDef.Position = box3d.Pos{X: 10, Y: -4, Z: 2}
@@ -1048,14 +1048,14 @@ func TestBodySetTargetTransformAndWorldCenterOfMass(t *testing.T) {
 	if _, err := dynBody.CreateBoxShape(box3d.DefaultShapeDef(), offsetBox); err != nil {
 		t.Fatalf("CreateBoxShape(offset): %v", err)
 	}
-	com, err := dynBody.WorldCenterOfMass()
+	com, err := dynBody.WorldCenter()
 	if err != nil {
-		t.Fatalf("WorldCenterOfMass: %v", err)
+		t.Fatalf("WorldCenter: %v", err)
 	}
 	if math.Abs(float64(com.X)-11.5) > 1e-4 ||
 		math.Abs(float64(com.Y)-(-6.0)) > 1e-4 ||
 		math.Abs(float64(com.Z)-2.75) > 1e-4 {
-		t.Fatalf("unexpected WorldCenterOfMass: got %+v, want (11.5, -6.0, 2.75)", com)
+		t.Fatalf("unexpected WorldCenter: got %+v, want (11.5, -6.0, 2.75)", com)
 	}
 
 	// 2. Kinematic body driven via SetTargetTransform acquires solver velocities

@@ -95,9 +95,9 @@ static void box3d_bridge_log_fcn(const char* message) {
 	(void)box3d_invoke_host_callback(BOX3D_CB_LOG, 0, buf, (int32_t)sizeof(buf));
 }
 
-static void* box3d_bridge_alloc_fcn(int32_t size, int32_t alignment) {
+static void* box3d_bridge_alloc_fcn(size_t size, int32_t alignment) {
 	uint8_t buf[8];
-	box3d_put_i32_le(buf + 0, size);
+	box3d_put_i32_le(buf + 0, size > (size_t)INT32_MAX ? INT32_MAX : (int32_t)size);
 	box3d_put_i32_le(buf + 4, alignment);
 	(void)box3d_invoke_host_callback(BOX3D_CB_ALLOC, 0, buf, 8);
 
@@ -107,7 +107,7 @@ static void* box3d_bridge_alloc_fcn(int32_t size, int32_t alignment) {
 		while (p2 < align) p2 <<= 1;
 		align = p2;
 	}
-	size_t sz = size > 0 ? (size_t)size : 1u;
+	size_t sz = size > 0 ? size : 1u;
 	size_t total = sz + align + sizeof(void*);
 	uint8_t* raw = (uint8_t*)malloc(total);
 	if (raw == NULL) {
@@ -119,7 +119,8 @@ static void* box3d_bridge_alloc_fcn(int32_t size, int32_t alignment) {
 	return (void*)aligned;
 }
 
-static void box3d_bridge_free_fcn(void* mem) {
+static void box3d_bridge_free_fcn(void* mem, size_t size) {
+	(void)size;
 	if (mem == NULL) {
 		return;
 	}
@@ -135,14 +136,6 @@ void box3d_set_length_units_per_meter(float lengthUnits) {
 
 float box3d_get_length_units_per_meter(void) {
 	return b3GetLengthUnitsPerMeter();
-}
-
-void box3d_set_stall_threshold(float seconds) {
-	b3SetStallThreshold(seconds);
-}
-
-float box3d_get_stall_threshold(void) {
-	return b3GetStallThreshold();
 }
 
 int32_t box3d_get_max_world_count(void) {
@@ -310,7 +303,8 @@ void box3d_run_task(uint64_t taskFnPtr, uint64_t taskCtxPtr) {
 	}
 }
 
-static void* box3d_enqueue_task_cb(b3TaskCallback* task, void* taskContext, void* userContext, const char* taskName) {
+static void* box3d_enqueue_task_cb(b3TaskCallback* task, void* taskContext, void* userContext, b3TaskType taskType) {
+	const char* taskName = b3GetTaskTypeName(taskType);
 	int32_t world0 = (int32_t)(intptr_t)userContext - 1;
 	uint8_t buf[88];
 	memset(buf, 0, sizeof(buf));
@@ -514,6 +508,8 @@ bool box3d_world_get_profile(uint32_t packedWorldId, box3d_profile* out) {
 	if (!b3World_IsValid(wid)) return false;
 	b3Profile p = b3World_GetProfile(wid);
 	_Static_assert(sizeof(b3Profile) == sizeof(box3d_profile), "b3Profile size mismatch");
+	_Static_assert(offsetof(b3Profile, restitution) == offsetof(box3d_profile, restitution), "b3Profile.restitution offset");
+	_Static_assert(offsetof(b3Profile, sensors) == offsetof(box3d_profile, sensors), "b3Profile.sensors offset");
 	memcpy(out, &p, sizeof(box3d_profile));
 	return true;
 }
@@ -523,6 +519,11 @@ bool box3d_world_get_counters(uint32_t packedWorldId, box3d_counters* out) {
 	if (!b3World_IsValid(wid)) return false;
 	b3Counters c = b3World_GetCounters(wid);
 	_Static_assert(sizeof(b3Counters) == sizeof(box3d_counters), "b3Counters size mismatch");
+	_Static_assert(offsetof(b3Counters, bodyCount) == offsetof(box3d_counters, bodyCount), "b3Counters.bodyCount offset");
+	_Static_assert(offsetof(b3Counters, enqueueCount) == offsetof(box3d_counters, enqueueCount), "b3Counters.enqueueCount offset");
+	_Static_assert(offsetof(b3Counters, manifoldCounts) == offsetof(box3d_counters, manifoldCounts), "b3Counters.manifoldCounts offset");
+	_Static_assert(offsetof(b3Counters, rootIterations) == offsetof(box3d_counters, rootIterations), "b3Counters.rootIterations offset");
+	_Static_assert(B3_MAX_MANIFOLDS == 8 && B3_GRAPH_COLOR_COUNT == 24, "b3Counters histogram sizes");
 	memcpy(out, &c, sizeof(box3d_counters));
 	return true;
 }
@@ -598,38 +599,10 @@ bool box3d_world_explode(uint32_t packedWorldId, uint64_t maskBits, box3d_pos_sc
 	return true;
 }
 
-bool box3d_world_rebuild_static_tree(uint32_t packedWorldId) {
-	b3WorldId wid = b3LoadWorldId(packedWorldId);
-	if (!b3World_IsValid(wid)) return false;
-	b3World_RebuildStaticTree(wid);
-	return true;
-}
-
 bool box3d_world_dump_memory_stats(uint32_t packedWorldId) {
 	b3WorldId wid = b3LoadWorldId(packedWorldId);
 	if (!b3World_IsValid(wid)) return false;
 	b3World_DumpMemoryStats(wid);
-	return true;
-}
-
-bool box3d_world_dump_shape_bounds(uint32_t packedWorldId, int32_t bodyType) {
-	b3WorldId wid = b3LoadWorldId(packedWorldId);
-	if (!b3World_IsValid(wid)) return false;
-	b3World_DumpShapeBounds(wid, (b3BodyType)bodyType);
-	return true;
-}
-
-bool box3d_world_dump_awake(uint32_t packedWorldId) {
-	b3WorldId wid = b3LoadWorldId(packedWorldId);
-	if (!b3World_IsValid(wid)) return false;
-	b3World_DumpAwake(wid);
-	return true;
-}
-
-bool box3d_world_dump(uint32_t packedWorldId) {
-	b3WorldId wid = b3LoadWorldId(packedWorldId);
-	if (!b3World_IsValid(wid)) return false;
-	b3World_Dump(wid);
 	return true;
 }
 
@@ -857,10 +830,10 @@ bool box3d_body_get_world_inverse_rotational_inertia(uint64_t packedBodyId, box3
 	return true;
 }
 
-bool box3d_body_get_local_center_of_mass(uint64_t packedBodyId, box3d_vec3* out) {
+bool box3d_body_get_local_center(uint64_t packedBodyId, box3d_vec3* out) {
 	b3BodyId bid = b3LoadBodyId(packedBodyId);
 	if (!b3Body_IsValid(bid)) return false;
-	b3Vec3 v = b3Body_GetLocalCenterOfMass(bid);
+	b3Vec3 v = b3Body_GetLocalCenter(bid);
 	*out = (box3d_vec3){ v.x, v.y, v.z };
 	return true;
 }
@@ -987,38 +960,24 @@ bool box3d_body_enable(uint64_t packedBodyId) {
 	return true;
 }
 
-bool box3d_body_get_motion_locks(uint64_t packedBodyId, uint8_t* outMask6) {
+bool box3d_body_is_fixed_rotation(uint64_t packedBodyId, bool* out) {
 	b3BodyId bid = b3LoadBodyId(packedBodyId);
 	if (!b3Body_IsValid(bid)) return false;
-	b3MotionLocks l = b3Body_GetMotionLocks(bid);
-	uint8_t m = 0;
-	if (l.linearX) m |= 1u << 0;
-	if (l.linearY) m |= 1u << 1;
-	if (l.linearZ) m |= 1u << 2;
-	if (l.angularX) m |= 1u << 3;
-	if (l.angularY) m |= 1u << 4;
-	if (l.angularZ) m |= 1u << 5;
-	*outMask6 = m;
+	*out = b3Body_IsFixedRotation(bid);
 	return true;
 }
 
-int32_t box3d_body_set_motion_locks(uint64_t packedBodyId, uint8_t mask6) {
+// Releasing a fixed rotation makes the solver use the body's inverse inertia again, so the
+// accumulated shape inertia is validated first (same guard as shape attachment).
+int32_t box3d_body_set_fixed_rotation(uint64_t packedBodyId, bool flag) {
 	b3BodyId bid = b3LoadBodyId(packedBodyId);
 	if (!b3Body_IsValid(bid)) return BOX3D_STATUS_INVALID_ID;
-	b3MotionLocks l = {
-		.linearX = (mask6 & (1u << 0)) != 0,
-		.linearY = (mask6 & (1u << 1)) != 0,
-		.linearZ = (mask6 & (1u << 2)) != 0,
-		.angularX = (mask6 & (1u << 3)) != 0,
-		.angularY = (mask6 & (1u << 4)) != 0,
-		.angularZ = (mask6 & (1u << 5)) != 0,
-	};
-	if (b3Body_GetType(bid) == b3_dynamicBody && !(l.angularX && l.angularY && l.angularZ)) {
+	if (b3Body_GetType(bid) == b3_dynamicBody && !flag) {
 		if (!box3d_validate_dynamic_body_mass_public(bid, NULL, false, (b3ShapeId){ 0 })) {
 			return BOX3D_STATUS_INVALID_GEOMETRY;
 		}
 	}
-	b3Body_SetMotionLocks(bid, l);
+	b3Body_SetFixedRotation(bid, flag);
 	return BOX3D_STATUS_OK;
 }
 
@@ -1377,9 +1336,9 @@ int32_t box3d_shape_get_closest_point(uint64_t packedShapeId, float tx, float ty
 	return BOX3D_STATUS_OK;
 }
 
-bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz, float drag, float lift, float maxSpeed, bool wake) {
+bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz, float drag, float lift, bool wake) {
 	b3ShapeId sid = b3LoadShapeId(packedShapeId);
 	if (!b3Shape_IsValid(sid)) return false;
-	b3Shape_ApplyWind(sid, (b3Vec3){ wx, wy, wz }, drag, lift, maxSpeed, wake);
+	b3Shape_ApplyWind(sid, (b3Vec3){ wx, wy, wz }, drag, lift, wake);
 	return true;
 }

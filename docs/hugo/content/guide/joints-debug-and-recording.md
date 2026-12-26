@@ -5,19 +5,20 @@ weight: 55
 
 # Joints, debug draw, replay & large worlds
 
-## All 9 constraint joint types
+## 10 constraint joint types
 
-`box3d-go` binds all 9 upstream Box3D `v0.1.0` joint types through generation-checked `box3d.Joint` handles:
+`box3d-go` binds 10 of upstream Box3D's 13 joint types through generation-checked `box3d.Joint` handles (the mover, pogo, and tire joints are not bound yet):
 
 - `World.CreateParallelJoint` (`DefaultParallelJointDef`) — 3D orientation alignment without restricting translation
 - `World.CreateDistanceJoint` (`DefaultDistanceJointDef`) — point-to-point distance constraint with optional spring, length limits, and linear motor
 - `World.CreateFilterJoint` (`DefaultFilterJointDef`) — non-physical collision exclusion pair
 - `World.CreateMotorJoint` (`DefaultMotorJointDef`) — 6-DOF relative linear/angular velocity and spring pose drive
-- `World.CreatePrismaticJoint` (`DefaultPrismaticJointDef`) — 1-DOF X-axis slider with spring, translation limits, and motor (use `BodyA` as the `StaticBody` anchor when attaching a moving `BodyB` to static geometry)
+- `World.CreatePrismaticJoint` (`DefaultPrismaticJointDef`) — 1-DOF X-axis slider with spring, translation limits, and motor
 - `World.CreateRevoluteJoint` (`DefaultRevoluteJointDef`) — 1-DOF X-axis hinge with spring, angle limits, and motor
 - `World.CreateSphericalJoint` (`DefaultSphericalJointDef`) — 3-DOF ball-and-socket with cone limit, twist limits, 3D rotational spring, and 3D motor
-- `World.CreateWeldJoint` (`DefaultWeldJointDef`) — rigid or soft 6-DOF weld (use `BodyA` as the `StaticBody` anchor when welding to static geometry)
+- `World.CreateWeldJoint` (`DefaultWeldJointDef`) — rigid or soft 6-DOF weld
 - `World.CreateWheelJoint` (`DefaultWheelJointDef`) — vehicle suspension, spin motor, and steering joint
+- `World.CreateMotionLockJoint` (`DefaultMotionLockJointDef`) — locks `BodyB`'s translation along chosen axes of the joint frame on `BodyA`, and optionally its rotation to that frame's Z axis; this replaces the per-body `MotionLocks` of Box3D `v0.1.0` (to stop all rotation, set `BodyDef.FixedRotation`)
 
 Calling a type-specific accessor on the wrong `JointType` returns `box3d.ErrJointTypeMismatch` instead of tripping a C assertion. Set `JointDef.ForceThreshold` or `JointDef.TorqueThreshold` to receive post-step `World.JointEvents()` / `World.JointEventsInto(&events)` notifications carrying your Go `UserData`.
 

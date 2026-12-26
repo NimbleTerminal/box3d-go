@@ -1,5 +1,5 @@
 // Command character-mover demonstrates a Quake/Source-style 3D capsule
-// character controller in Box3D v0.1.0 using World.AppendCollideMover,
+// character controller in Box3D using World.AppendCollideMover,
 // SolvePlanes, ClipVector, and World.CastMover across a ramp, stair step,
 // serialized static Compound archway, and pushable dynamic crate.
 package main
@@ -80,8 +80,8 @@ func main() {
 		log.Fatalf("LoadCompoundFromBytes: %v", err)
 	}
 	defer func() { _ = arch.Destroy() }()
-	if _, err := arena.CreateCompoundShape(sdef, arch); err != nil {
-		log.Fatalf("CreateCompoundShape: %v", err)
+	if _, err := arena.CreateBakedCompoundShape(sdef, arch); err != nil {
+		log.Fatalf("CreateBakedCompoundShape: %v", err)
 	}
 
 	// Dynamic crate on the upper step ready to be pushed by the character mover.

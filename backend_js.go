@@ -206,7 +206,7 @@ func b3wasm() *wasmExports {
 			bodyGetTransform:           mod.Get("box3d_wasm_body_get_transform"),
 			bodySetTransform:           mod.Get("box3d_wasm_body_set_transform"),
 			bodySetTargetXf:            mod.Get("box3d_wasm_body_set_target_transform"),
-			bodyGetWorldCOM:            mod.Get("box3d_wasm_body_get_world_center_of_mass"),
+			bodyGetWorldCOM:            mod.Get("box3d_wasm_body_get_world_center"),
 			bodyGetLinVel:              mod.Get("box3d_wasm_body_get_linear_velocity"),
 			bodySetLinVel:              mod.Get("box3d_wasm_body_set_linear_velocity"),
 			bodyGetAngVel:              mod.Get("box3d_wasm_body_get_angular_velocity"),
@@ -660,12 +660,7 @@ func (w World) CreateBody(def BodyDef) (Body, error) {
 	putF32(76, def.AngularDamping)
 	putF32(80, def.GravityScale)
 	putF32(84, def.SleepThreshold)
-	putBool(88, def.MotionLocks.LinearX)
-	putBool(89, def.MotionLocks.LinearY)
-	putBool(90, def.MotionLocks.LinearZ)
-	putBool(91, def.MotionLocks.AngularX)
-	putBool(92, def.MotionLocks.AngularY)
-	putBool(93, def.MotionLocks.AngularZ)
+	putBool(88, def.FixedRotation) // bytes 89..93 are unused
 	putBool(94, def.EnableSleep)
 	putBool(95, def.IsAwake)
 	putBool(96, def.IsBullet)
@@ -827,8 +822,8 @@ func (b Body) SetTargetTransform(target Transform, dt float32, wake bool) error 
 	return nil
 }
 
-// WorldCenterOfMass returns the body's center-of-mass position in world space.
-func (b Body) WorldCenterOfMass() (Pos, error) {
+// WorldCenter returns the body's center-of-mass position in world space (b3Body_GetWorldCenter).
+func (b Body) WorldCenter() (Pos, error) {
 	if !b.checkWorldLive() {
 		return Pos{}, ErrInvalidBody
 	}

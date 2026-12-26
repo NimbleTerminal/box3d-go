@@ -51,7 +51,7 @@ pillShape, err := body.CreateCapsuleShape(sdef, box3d.NewCapsuleZ(0.6, 0.25))
 
 `box3d.NewHull(points, maxVertices)` computes a 3D convex polyhedron from an arbitrary point cloud using Box3D's Quickhull builder:
 
-- Pass `maxVertices = 0` for `DefaultMaxHullVertices` (`40`), or an explicit cap in `[4, MaxHullVertices]` (`254`).
+- Pass `maxVertices = 0` for `DefaultMaxHullVertices` (`40`), or an explicit cap in `[4, MaxHullVertices]` (`128`).
 - Coincident vertices are deduplicated, and planar, collinear, or zero-thickness point clouds fail cleanly with `ErrInvalidGeometry`.
 - Because `Body.CreateHullShape` and `Body.CreateTransformedHullShape` clone the hull into the `World`'s internal hull database, one `Hull` asset can be stamped onto many bodies (even across different worlds) with distinct per-instance offsets, rotations, and non-uniform or negative (mirroring) scales:
 

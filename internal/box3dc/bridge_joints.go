@@ -146,6 +146,14 @@ type WheelJointDef struct {
 	Pad                    int32
 }
 
+type MotionLockJointDef struct {
+	Base          JointBaseDef
+	LockLinearX   int32
+	LockLinearY   int32
+	LockLinearZ   int32
+	LockAngularXY int32
+}
+
 var (
 	_ [unsafe.Sizeof(JointBaseDef{}) - unsafe.Sizeof(C.box3d_joint_base_def{})]byte
 	_ [unsafe.Sizeof(C.box3d_joint_base_def{}) - unsafe.Sizeof(JointBaseDef{})]byte
@@ -165,6 +173,8 @@ var (
 	_ [unsafe.Sizeof(C.box3d_weld_joint_def{}) - unsafe.Sizeof(WeldJointDef{})]byte
 	_ [unsafe.Sizeof(WheelJointDef{}) - unsafe.Sizeof(C.box3d_wheel_joint_def{})]byte
 	_ [unsafe.Sizeof(C.box3d_wheel_joint_def{}) - unsafe.Sizeof(WheelJointDef{})]byte
+	_ [unsafe.Sizeof(MotionLockJointDef{}) - unsafe.Sizeof(C.box3d_motion_lock_joint_def{})]byte
+	_ [unsafe.Sizeof(C.box3d_motion_lock_joint_def{}) - unsafe.Sizeof(MotionLockJointDef{})]byte
 )
 
 func CreateParallelJoint(packedWorld uint32, def ParallelJointDef) (uint64, int32) {
@@ -218,6 +228,12 @@ func CreateWeldJoint(packedWorld uint32, def WeldJointDef) (uint64, int32) {
 func CreateWheelJoint(packedWorld uint32, def WheelJointDef) (uint64, int32) {
 	var out C.uint64_t
 	st := C.box3d_create_wheel_joint(C.uint32_t(packedWorld), (*C.box3d_wheel_joint_def)(unsafe.Pointer(&def)), &out)
+	return uint64(out), int32(st)
+}
+
+func CreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (uint64, int32) {
+	var out C.uint64_t
+	st := C.box3d_create_motion_lock_joint(C.uint32_t(packedWorld), (*C.box3d_motion_lock_joint_def)(unsafe.Pointer(&def)), &out)
 	return uint64(out), int32(st)
 }
 

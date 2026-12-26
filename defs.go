@@ -36,13 +36,16 @@ const (
 	MinHeightFieldCellScale float32 = 0.01
 
 	// DefaultMaxHullVertices is the default simplified vertex budget used by NewHull
-	// when maxVertices == 0. Because Box3D index-encodes hull vertices, faces, and
-	// half-edges in uint8 (< 255), capping general triangular polyhedra at 40 vertices
-	// guarantees 6V - 12 = 228 < 255 half-edges so dense meshes always succeed.
+	// when maxVertices == 0. Box3D caps a finalized hull at B3_MAX_HULL_VERTICES (128)
+	// vertices, B3_MAX_HULL_FACES (128) faces, and B3_MAX_HULL_EDGES (128) edges, i.e. 256
+	// half-edges. Capping general triangular polyhedra at 40 vertices guarantees
+	// 2V - 4 = 76 faces and 6V - 12 = 228 half-edges so dense meshes always succeed.
 	DefaultMaxHullVertices = 40
 
-	// MaxHullVertices is Box3D's hard upper bound on finalized convex hull vertices (B3_HULL_LIMIT - 1).
-	MaxHullVertices = 254
+	// MaxHullVertices is Box3D's hard upper bound on finalized convex hull vertices (B3_MAX_HULL_VERTICES).
+	// A hull also fails to build when its face or edge count exceeds 128, which a fully
+	// triangulated hull reaches at 45 vertices.
+	MaxHullVertices = 128
 
 	// MaxHullInputPoints caps point-cloud slice length passed to NewHull.
 	MaxHullInputPoints = 1 << 20
@@ -59,11 +62,8 @@ const (
 	// HeightFieldHole marks a missing quad cell in HeightFieldDef.MaterialIndices (B3_HEIGHT_FIELD_HOLE).
 	HeightFieldHole uint8 = 0xFF
 
-	// MaxBodyNameLength is Box3D's maximum stored body name length in bytes (B3_BODY_NAME_LENGTH).
-	MaxBodyNameLength = 18
-
-	// ContactManifoldCountBuckets is the number of manifold count histogram buckets in Counters (B3_CONTACT_MANIFOLD_COUNT_BUCKETS).
-	ContactManifoldCountBuckets = 8
+	// MaxManifolds is the number of manifold count histogram buckets in Counters (B3_MAX_MANIFOLDS).
+	MaxManifolds = 8
 
 	// HashInit is the initial seed for Box3D's DJB2 Hash function (B3_HASH_INIT).
 	HashInit uint32 = 5381
@@ -93,7 +93,7 @@ type Profile struct {
 	SolveImpulses       float32
 	IntegratePositions  float32
 	RelaxImpulses       float32
-	ApplyRestitution    float32
+	Restitution         float32
 	StoreImpulses       float32
 	SplitIslands        float32
 	Transforms          float32
@@ -121,8 +121,9 @@ type Counters struct {
 	SATCacheHitCount     int
 	ByteCount            int
 	TaskCount            int
+	EnqueueCount         int
 	ColorCounts          [GraphColorCount]int
-	ManifoldCounts       [ContactManifoldCountBuckets]int
+	ManifoldCounts       [MaxManifolds]int
 	AwakeContactCount    int
 	RecycledContactCount int
 	DistanceIterations   int
@@ -223,12 +224,6 @@ const (
 	SphereShape      ShapeType = 5
 )
 
-// MotionLocks restricts linear or angular degrees of freedom on a Body.
-type MotionLocks struct {
-	LinearX, LinearY, LinearZ    bool
-	AngularX, AngularY, AngularZ bool
-}
-
 // BodyDef configures a new Body. Always start from DefaultBodyDef().
 type BodyDef struct {
 	Type                   BodyType
@@ -240,7 +235,7 @@ type BodyDef struct {
 	AngularDamping         float32
 	GravityScale           float32
 	SleepThreshold         float32
-	MotionLocks            MotionLocks
+	FixedRotation          bool
 	EnableSleep            bool
 	IsAwake                bool
 	IsBullet               bool

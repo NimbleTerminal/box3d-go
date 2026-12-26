@@ -83,7 +83,7 @@ typedef struct box3d_profile {
 	float solveImpulses;
 	float integratePositions;
 	float relaxImpulses;
-	float applyRestitution;
+	float restitution;
 	float storeImpulses;
 	float splitIslands;
 	float transforms;
@@ -99,6 +99,7 @@ typedef struct box3d_profile {
 _Static_assert(sizeof(box3d_profile) == 92, "box3d_profile size mismatch");
 
 typedef struct box3d_counters {
+	int64_t byteCount;
 	int32_t bodyCount;
 	int32_t shapeCount;
 	int32_t contactCount;
@@ -110,8 +111,8 @@ typedef struct box3d_counters {
 	int32_t treeHeight;
 	int32_t satCallCount;
 	int32_t satCacheHitCount;
-	int32_t byteCount;
 	int32_t taskCount;
+	int32_t enqueueCount;
 	int32_t colorCounts[24];
 	int32_t manifoldCounts[8];
 	int32_t awakeContactCount;
@@ -121,7 +122,7 @@ typedef struct box3d_counters {
 	int32_t rootIterations;
 } box3d_counters;
 
-_Static_assert(sizeof(box3d_counters) == 200, "box3d_counters size mismatch");
+_Static_assert(sizeof(box3d_counters) == 208, "box3d_counters size mismatch");
 
 typedef struct box3d_capacity {
 	int32_t staticShapeCount;
@@ -153,8 +154,6 @@ b3ShapeDef box3d_make_shape_def_full(const box3d_shape_def* in, const box3d_surf
 // Base & Constants extensions
 void box3d_set_length_units_per_meter(float lengthUnits);
 float box3d_get_length_units_per_meter(void);
-void box3d_set_stall_threshold(float seconds);
-float box3d_get_stall_threshold(void);
 int32_t box3d_get_max_world_count(void);
 void box3d_set_assert_enabled(bool enable);
 void box3d_set_log_enabled(bool enable);
@@ -193,11 +192,7 @@ bool box3d_world_set_pre_solve_enabled(uint32_t packedWorldId, bool enable);
 bool box3d_world_set_friction_callback_enabled(uint32_t packedWorldId, bool enable);
 bool box3d_world_set_restitution_callback_enabled(uint32_t packedWorldId, bool enable);
 bool box3d_world_explode(uint32_t packedWorldId, uint64_t maskBits, box3d_pos_scalar px, box3d_pos_scalar py, box3d_pos_scalar pz, float radius, float falloff, float impulsePerArea);
-bool box3d_world_rebuild_static_tree(uint32_t packedWorldId);
 bool box3d_world_dump_memory_stats(uint32_t packedWorldId);
-bool box3d_world_dump_shape_bounds(uint32_t packedWorldId, int32_t bodyType);
-bool box3d_world_dump_awake(uint32_t packedWorldId);
-bool box3d_world_dump(uint32_t packedWorldId);
 
 // Body extensions
 int32_t box3d_body_set_type(uint64_t packedBodyId, int32_t bodyType);
@@ -212,7 +207,7 @@ bool box3d_body_get_world_point_velocity(uint64_t packedBodyId, box3d_pos_scalar
 bool box3d_body_get_local_rotational_inertia(uint64_t packedBodyId, box3d_matrix3* out);
 bool box3d_body_get_inverse_mass(uint64_t packedBodyId, float* out);
 bool box3d_body_get_world_inverse_rotational_inertia(uint64_t packedBodyId, box3d_matrix3* out);
-bool box3d_body_get_local_center_of_mass(uint64_t packedBodyId, box3d_vec3* out);
+bool box3d_body_get_local_center(uint64_t packedBodyId, box3d_vec3* out);
 bool box3d_body_get_mass_data(uint64_t packedBodyId, box3d_mass_data* out);
 int32_t box3d_body_set_mass_data(uint64_t packedBodyId, const box3d_mass_data* in);
 bool box3d_body_get_linear_damping(uint64_t packedBodyId, float* out);
@@ -228,8 +223,8 @@ bool box3d_body_set_sleep_threshold(uint64_t packedBodyId, float threshold);
 bool box3d_body_is_enabled(uint64_t packedBodyId, bool* out);
 bool box3d_body_disable(uint64_t packedBodyId);
 bool box3d_body_enable(uint64_t packedBodyId);
-bool box3d_body_get_motion_locks(uint64_t packedBodyId, uint8_t* outMask6);
-int32_t box3d_body_set_motion_locks(uint64_t packedBodyId, uint8_t mask6);
+bool box3d_body_is_fixed_rotation(uint64_t packedBodyId, bool* out);
+int32_t box3d_body_set_fixed_rotation(uint64_t packedBodyId, bool flag);
 bool box3d_body_is_bullet(uint64_t packedBodyId, bool* out);
 bool box3d_body_set_bullet(uint64_t packedBodyId, bool flag);
 bool box3d_body_enable_contact_recycling(uint64_t packedBodyId, bool flag);
@@ -259,7 +254,7 @@ int32_t box3d_shape_set_mesh(uint64_t packedShapeId, int32_t meshSlot, float sx,
 bool box3d_shape_get_aabb(uint64_t packedShapeId, box3d_aabb* out);
 bool box3d_shape_compute_mass_data(uint64_t packedShapeId, box3d_mass_data* out);
 int32_t box3d_shape_get_closest_point(uint64_t packedShapeId, float tx, float ty, float tz, box3d_vec3* out);
-bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz, float drag, float lift, float maxSpeed, bool wake);
+bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz, float drag, float lift, bool wake);
 
 #include "bridge_compound_geom.h"
 #include "bridge_queries_collision.h"

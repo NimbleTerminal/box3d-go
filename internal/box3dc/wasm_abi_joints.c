@@ -97,6 +97,12 @@ int32_t box3d_wasm_create_joint(uint32_t packedWorldId, int32_t jointType) {
 		st = box3d_create_wheel_joint(packedWorldId, &d, &outPacked);
 		break;
 	}
+	case (int32_t)b3_motionLockJoint: {
+		box3d_motion_lock_joint_def d;
+		memcpy(&d, g_wasm_jnt_buf, sizeof(d));
+		st = box3d_create_motion_lock_joint(packedWorldId, &d, &outPacked);
+		break;
+	}
 	default:
 		return BOX3D_STATUS_INVALID_CONFIG;
 	}

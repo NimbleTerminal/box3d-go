@@ -21,11 +21,11 @@ func dispatchDrawRecordingCallback(kind, ctxOrWorld0 int32, buf []byte) (int32, 
 	switch kind {
 	case cbDrawShape:
 		if len(buf) < 52 {
-			return 1, true
+			return 0, true
 		}
 		d, ok := getCallSlot(ctxOrWorld0).(*DebugDraw)
 		if !ok || d == nil || d.DrawShape == nil {
-			return 1, true
+			return 0, true
 		}
 		userShape := loadDebugShapeObject(cbReadU64(buf, 0))
 		xf := Transform{
@@ -33,9 +33,7 @@ func dispatchDrawRecordingCallback(kind, ctxOrWorld0 int32, buf []byte) (int32, 
 			Q: Quat{X: cbReadF32(buf, 32), Y: cbReadF32(buf, 36), Z: cbReadF32(buf, 40), W: cbReadF32(buf, 44)},
 		}
 		color := HexColor(cbReadU32(buf, 48))
-		if d.DrawShape(userShape, xf, color) {
-			return 1, true
-		}
+		d.DrawShape(userShape, xf, color)
 		return 0, true
 
 	case cbDrawSegment:
@@ -241,7 +239,7 @@ func packDebugDrawMasks(draw *DebugDraw) (cbMask, optionBits uint32) {
 	if draw.DrawContactForces {
 		optionBits |= 1 << 10
 	}
-	if draw.DrawFrictionForces {
+	if draw.DrawSleep {
 		optionBits |= 1 << 11
 	}
 	if draw.DrawIslands {
@@ -690,7 +688,7 @@ func checkPlayerSlotLocked(p RecPlayer) (int32, *playerSlotState, bool) {
 	return idx0, s, true
 }
 
-// NewRecPlayer creates an interactive replay player from finalized recording bytes (mirrors b3RecPlayer_Create).
+// NewRecPlayer creates an interactive replay player from finalized recording bytes (mirrors b3CreatePlayer).
 // Note: while alive, RecPlayer applies the recording's lengthScale to Box3D's global LengthUnitsPerMeter and
 // restores the previous value on RecPlayer.Destroy.
 func NewRecPlayer(data []byte, workerCount int) (RecPlayer, error) {
@@ -741,7 +739,7 @@ func (p RecPlayer) IsValid() bool {
 }
 
 // Destroy releases p and its internal replay World, restoring Box3D's previous LengthUnitsPerMeter
-// (mirrors b3RecPlayer_Destroy).
+// (mirrors b3DestroyPlayer).
 func (p RecPlayer) Destroy() error {
 	worldMu.Lock()
 	defer worldMu.Unlock()

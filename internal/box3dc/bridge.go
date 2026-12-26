@@ -244,7 +244,7 @@ type Profile struct {
 	SolveImpulses       float32
 	IntegratePositions  float32
 	RelaxImpulses       float32
-	ApplyRestitution    float32
+	Restitution         float32
 	StoreImpulses       float32
 	SplitIslands        float32
 	Transforms          float32
@@ -257,8 +257,9 @@ type Profile struct {
 	Sensors             float32
 }
 
-// Counters matches C.box3d_counters byte-for-byte (200 bytes).
+// Counters matches C.box3d_counters byte-for-byte (208 bytes).
 type Counters struct {
+	ByteCount            int64
 	BodyCount            int32
 	ShapeCount           int32
 	ContactCount         int32
@@ -270,8 +271,8 @@ type Counters struct {
 	TreeHeight           int32
 	SATCallCount         int32
 	SATCacheHitCount     int32
-	ByteCount            int32
 	TaskCount            int32
+	EnqueueCount         int32
 	ColorCounts          [24]int32
 	ManifoldCounts       [8]int32
 	AwakeContactCount    int32
@@ -314,25 +315,22 @@ type WorldDef struct {
 }
 
 type BodyDef struct {
-	Type                       int32
-	PosX, PosY, PosZ           PosScalar
-	RotX, RotY, RotZ, RotW     float32
-	LinVelX, LinVelY, LinVelZ  float32
-	AngVelX, AngVelY, AngVelZ  float32
-	LinearDamping              float32
-	AngularDamping             float32
-	GravityScale               float32
-	SleepThreshold             float32
-	LockLinearX, LockLinearY   bool
-	LockLinearZ                bool
-	LockAngularX, LockAngularY bool
-	LockAngularZ               bool
-	EnableSleep                bool
-	IsAwake                    bool
-	IsBullet                   bool
-	IsEnabled                  bool
-	AllowFastRotation          bool
-	EnableContactRecycling     bool
+	Type                      int32
+	PosX, PosY, PosZ          PosScalar
+	RotX, RotY, RotZ, RotW    float32
+	LinVelX, LinVelY, LinVelZ float32
+	AngVelX, AngVelY, AngVelZ float32
+	LinearDamping             float32
+	AngularDamping            float32
+	GravityScale              float32
+	SleepThreshold            float32
+	FixedRotation             bool
+	EnableSleep               bool
+	IsAwake                   bool
+	IsBullet                  bool
+	IsEnabled                 bool
+	AllowFastRotation         bool
+	EnableContactRecycling    bool
 }
 
 type ShapeDef struct {
@@ -524,12 +522,7 @@ func CreateBody(packedWorld uint32, d BodyDef) uint64 {
 		angularDamping:         C.float(d.AngularDamping),
 		gravityScale:           C.float(d.GravityScale),
 		sleepThreshold:         C.float(d.SleepThreshold),
-		lockLinearX:            C.bool(d.LockLinearX),
-		lockLinearY:            C.bool(d.LockLinearY),
-		lockLinearZ:            C.bool(d.LockLinearZ),
-		lockAngularX:           C.bool(d.LockAngularX),
-		lockAngularY:           C.bool(d.LockAngularY),
-		lockAngularZ:           C.bool(d.LockAngularZ),
+		fixedRotation:          C.bool(d.FixedRotation),
 		enableSleep:            C.bool(d.EnableSleep),
 		isAwake:                C.bool(d.IsAwake),
 		isBullet:               C.bool(d.IsBullet),
@@ -579,9 +572,9 @@ func BodySetTargetTransform(packedBody uint64, px, py, pz PosScalar, qx, qy, qz,
 	))
 }
 
-func BodyGetWorldCenterOfMass(packedBody uint64) (px, py, pz PosScalar, ok bool) {
+func BodyGetWorldCenter(packedBody uint64) (px, py, pz PosScalar, ok bool) {
 	var x, y, z C.box3d_pos_scalar
-	if !C.box3d_body_get_world_center_of_mass(C.uint64_t(packedBody), &x, &y, &z) {
+	if !C.box3d_body_get_world_center(C.uint64_t(packedBody), &x, &y, &z) {
 		return 0, 0, 0, false
 	}
 	return PosScalar(x), PosScalar(y), PosScalar(z), true

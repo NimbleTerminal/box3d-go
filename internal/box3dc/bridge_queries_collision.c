@@ -8,6 +8,7 @@
 #include "bridge.h"
 
 #include "core.h"
+#include "dynamic_tree.h"
 
 #include "box3d/base.h"
 #include "box3d/collision.h"
@@ -452,12 +453,17 @@ static b3DynamicTree* qc_get_tree_slot(int32_t slot) {
 	return g_tree_slots[slot];
 }
 
+// A live proxy owns a leaf node that points back at it. Free proxies have node == B3_NULL_INDEX.
 static bool qc_is_valid_leaf_proxy(const b3DynamicTree* t, int32_t proxyId) {
-	if (t == NULL || t->nodes == NULL || proxyId < 0 || proxyId >= t->nodeCapacity) {
+	if (t == NULL || t->nodes == NULL || t->proxies == NULL || proxyId < 0 || proxyId >= t->proxyCapacity) {
 		return false;
 	}
-	uint16_t fl = t->nodes[proxyId].flags;
-	return (fl & (b3_allocatedNode | b3_leafNode)) == (b3_allocatedNode | b3_leafNode);
+	int32_t leaf = t->proxies[proxyId].node;
+	if (leaf < 0 || leaf >= t->nodeEnd) {
+		return false;
+	}
+	uint32_t fi = t->nodes[leaf].flagIndex;
+	return (fi & B3_LEAF_NODE) != 0 && (int32_t)(fi & B3_NODE_INDEX_MASK) == proxyId;
 }
 
 void box3d_tree_free_at(int32_t slot) {
@@ -475,7 +481,8 @@ bool box3d_tree_create_at(int32_t slot, int32_t proxyCapacity) {
 	b3DynamicTree* t = (b3DynamicTree*)malloc(sizeof(b3DynamicTree));
 	if (t == NULL) return false;
 	*t = b3DynamicTree_Create((int)proxyCapacity);
-	if (t->nodes == NULL) {
+	if (t->nodes == NULL || t->parents == NULL || t->proxies == NULL) {
+		b3DynamicTree_Destroy(t);
 		free(t);
 		return false;
 	}
@@ -515,8 +522,10 @@ bool box3d_tree_enlarge_proxy(int32_t slot, int32_t proxyId, const box3d_aabb* a
 	b3AABB cb;
 	memcpy(&cb, aabb, sizeof(cb));
 	if (!b3IsSaneAABB(cb)) return false;
-	if (b3AABB_Contains(t->nodes[proxyId].aabb, cb)) {
-		t->nodes[proxyId].aabb = cb;
+	// b3DynamicTree_EnlargeProxy requires that the leaf does not already contain the new box.
+	int32_t leaf = t->proxies[proxyId].node;
+	if (b3AABB_Contains(t->nodes[leaf].aabb, cb)) {
+		t->nodes[leaf].aabb = cb;
 		return true;
 	}
 	b3DynamicTree_EnlargeProxy(t, (int)proxyId, cb);
@@ -533,7 +542,7 @@ bool box3d_tree_set_category_bits(int32_t slot, int32_t proxyId, uint64_t catego
 bool box3d_tree_get_category_bits(int32_t slot, int32_t proxyId, uint64_t* outBits) {
 	const b3DynamicTree* t = qc_get_tree_slot(slot);
 	if (!qc_is_valid_leaf_proxy(t, proxyId) || outBits == NULL) return false;
-	*outBits = t->nodes[proxyId].categoryBits;
+	*outBits = t->proxies[proxyId].categoryBits;
 	return true;
 }
 
@@ -682,182 +691,259 @@ bool box3d_tree_get_info(int32_t slot, box3d_tree_info* outInfo) {
 	return true;
 }
 
-static bool qc_validate_tree_node(const b3DynamicTree* t, int index, uint8_t* seen, int* leafCount, int* allocCount, int depth) {
-	if (index == B3_NULL_INDEX) return true;
-	if (depth > 1024 || index < 0 || index >= t->nodeCapacity || seen[index] != 0) return false;
+// Deepest tree the validator accepts. Tree queries and rebuilds use a fixed B3_TREE_STACK_SIZE stack and
+// assert when it runs out, so a deeper tree is rejected instead of being handed to them.
+#define QC_TREE_MAX_DEPTH (B3_TREE_STACK_SIZE - 12)
+
+// Returns the subtree height, or -1 if the subtree is malformed. Mirrors b3ValidateSubtree without asserting.
+static int qc_validate_tree_node(const b3DynamicTree* t, int32_t index, uint8_t* seen, int32_t* leafCount, int depth) {
+	if (depth > QC_TREE_MAX_DEPTH || index < 0 || index >= t->nodeEnd || seen[index] != 0) return -1;
 	seen[index] = 1;
-	*allocCount += 1;
 
 	const b3TreeNode* node = t->nodes + index;
-	if ((node->flags & b3_allocatedNode) == 0) return false;
-	if (!b3IsValidAABB(node->aabb)) return false;
-	if (index == t->root && node->parent != B3_NULL_INDEX) return false;
+	if (b3IsEmptyNode(node) || !b3IsValidAABB(node->aabb)) return -1;
 
-	if ((node->flags & b3_leafNode) != 0) {
-		if (node->height != 0) return false;
+	if (b3IsLeaf(node)) {
+		int32_t proxyId = (int32_t)b3GetProxyId(node);
+		if (proxyId < 0 || proxyId >= t->proxyCapacity) return -1;
+		if (t->proxies[proxyId].node != index) return -1;
+		if ((int32_t)(uint32_t)t->proxies[proxyId].userData != node->shapeIndex) return -1;
 		*leafCount += 1;
-		return true;
+		return 0;
 	}
 
-	int c1 = node->children.child1;
-	int c2 = node->children.child2;
-	if (c1 < 0 || c1 >= t->nodeCapacity || c2 < 0 || c2 >= t->nodeCapacity || c1 == c2) return false;
-	if (t->nodes[c1].parent != index || t->nodes[c2].parent != index) return false;
-	if (((t->nodes[c1].flags | t->nodes[c2].flags) & b3_enlargedNode) != 0 && (node->flags & b3_enlargedNode) == 0) {
-		return false;
-	}
+	// nodeEnd is even, so an even pair below nodeEnd keeps pair + 1 in range.
+	int32_t pair = (int32_t)b3GetLeftChild(node);
+	if ((pair & 1) != 0 || pair < 2 || pair >= t->nodeEnd) return -1;
+	if (t->parents[pair] != index || t->parents[pair + 1] != index) return -1;
+	if (t->dfsOrdered && index >= pair) return -1;
 
-	int h1 = t->nodes[c1].height;
-	int h2 = t->nodes[c2].height;
-	int expectedH = 1 + (h1 > h2 ? h1 : h2);
-	if ((int)node->height != expectedH) return false;
-	if (!b3AABB_Contains(node->aabb, t->nodes[c1].aabb)) return false;
-	if (!b3AABB_Contains(node->aabb, t->nodes[c2].aabb)) return false;
-	if (node->categoryBits != (t->nodes[c1].categoryBits | t->nodes[c2].categoryBits)) return false;
+	const b3TreeNode* c1 = t->nodes + pair;
+	const b3TreeNode* c2 = t->nodes + pair + 1;
+	if (b3IsEmptyNode(c1) || b3IsEmptyNode(c2)) return -1;
+	if (!b3AABB_Contains(node->aabb, c1->aabb)) return -1;
+	if (!b3AABB_Contains(node->aabb, c2->aabb)) return -1;
+	if (b3IsNodeMoved(node) != (b3IsNodeMoved(c1) || b3IsNodeMoved(c2))) return -1;
 
-	return qc_validate_tree_node(t, c1, seen, leafCount, allocCount, depth + 1) &&
-	       qc_validate_tree_node(t, c2, seen, leafCount, allocCount, depth + 1);
+	int h1 = qc_validate_tree_node(t, pair, seen, leafCount, depth + 1);
+	if (h1 < 0) return -1;
+	int h2 = qc_validate_tree_node(t, pair + 1, seen, leafCount, depth + 1);
+	if (h2 < 0) return -1;
+	int height = 1 + (h1 > h2 ? h1 : h2);
+	if ((int)node->height != height) return -1;
+	return height;
 }
 
-static bool qc_validate_tree_struct(const b3DynamicTree* t, bool requireNoEnlarged) {
+// Mirrors b3DynamicTree_Validate (and b3DynamicTree_ValidateNoMoved) without asserting, and bounds every
+// index and free-list walk so it is safe on a tree rebuilt from untrusted bytes.
+static bool qc_validate_tree_struct(const b3DynamicTree* t, bool requireNoMoved) {
 	if (t == NULL || t->version != B3_DYNAMIC_TREE_VERSION) return false;
-	if (t->nodeCapacity <= 0 || t->nodes == NULL || t->nodeCount < 0 || t->nodeCount > t->nodeCapacity) return false;
-	if (t->proxyCount < 0 || t->proxyCount > t->nodeCount) return false;
-	if (t->root != B3_NULL_INDEX && (t->root < 0 || t->root >= t->nodeCapacity)) return false;
-	if (t->root == B3_NULL_INDEX && (t->nodeCount != 0 || t->proxyCount != 0)) return false;
+	if (t->nodes == NULL || t->parents == NULL || t->proxies == NULL) return false;
+	if (t->nodeCapacity < 2 || t->nodeEnd < 2 || (t->nodeEnd & 1) != 0 || t->nodeEnd > t->nodeCapacity) return false;
+	if (t->proxyCapacity < 1 || t->proxyCount < 0 || t->proxyCount > t->proxyCapacity) return false;
+	if (t->parents[B3_ROOT_NODE] != B3_NULL_INDEX) return false;
+	if (!b3IsEmptyNode(t->nodes + B3_ROOT_NODE + 1)) return false;
 
-	uint8_t* seen = (uint8_t*)calloc((size_t)t->nodeCapacity, 1);
-	if (seen == NULL) return false;
+	uint8_t* seen = (uint8_t*)calloc((size_t)t->nodeEnd, 1);
+	uint8_t* proxySeen = (uint8_t*)calloc((size_t)t->proxyCapacity, 1);
+	bool ok = seen != NULL && proxySeen != NULL;
 
-	int leafCount = 0;
-	int allocCount = 0;
-	bool ok = qc_validate_tree_node(t, t->root, seen, &leafCount, &allocCount, 0);
-	if (!ok || leafCount != t->proxyCount || allocCount != t->nodeCount) {
-		free(seen);
-		return false;
-	}
-
-	int freeCount = 0;
-	int freeIdx = t->freeList;
-	while (freeIdx != B3_NULL_INDEX) {
-		if (freeIdx < 0 || freeIdx >= t->nodeCapacity || seen[freeIdx] != 0) {
-			free(seen);
-			return false;
+	// Free sibling pairs are chained through the parent index of their first node.
+	int64_t freePairCount = 0;
+	int32_t pair = t->pairFreeList;
+	while (ok && pair != B3_NULL_INDEX) {
+		if ((pair & 1) != 0 || pair < 2 || pair >= t->nodeEnd || seen[pair] != 0) {
+			ok = false;
+			break;
 		}
-		if (t->nodes[freeIdx].flags != 0) {
-			free(seen);
-			return false;
+		if (!b3IsEmptyNode(t->nodes + pair) || !b3IsEmptyNode(t->nodes + pair + 1)) {
+			ok = false;
+			break;
 		}
-		seen[freeIdx] = 2;
-		freeCount += 1;
-		freeIdx = t->nodes[freeIdx].next;
-	}
-	if (allocCount + freeCount != t->nodeCapacity) {
-		free(seen);
-		return false;
+		seen[pair] = 2;
+		seen[pair + 1] = 2;
+		freePairCount += 1;
+		pair = t->parents[pair];
 	}
 
-	if (requireNoEnlarged) {
-		for (int i = 0; i < t->nodeCapacity; ++i) {
-			if ((t->nodes[i].flags & b3_allocatedNode) != 0 && (t->nodes[i].flags & b3_enlargedNode) != 0) {
-				free(seen);
-				return false;
+	int64_t freeProxyCount = 0;
+	int32_t freeIdx = t->proxyFreeList;
+	while (ok && freeIdx != B3_NULL_INDEX) {
+		if (freeIdx < 0 || freeIdx >= t->proxyCapacity || proxySeen[freeIdx] != 0 || t->proxies[freeIdx].node != B3_NULL_INDEX) {
+			ok = false;
+			break;
+		}
+		proxySeen[freeIdx] = 1;
+		freeProxyCount += 1;
+		freeIdx = t->proxies[freeIdx].next;
+	}
+
+	if (ok) {
+		int64_t liveCount = t->proxyCount > 1 ? t->proxyCount : 1;
+		ok = (int64_t)t->proxyCount + freeProxyCount == (int64_t)t->proxyCapacity &&
+		     (int64_t)t->nodeEnd == 2 * liveCount + 2 * freePairCount;
+	}
+
+	if (ok) {
+		if (t->proxyCount == 0) {
+			ok = b3IsEmptyNode(t->nodes + B3_ROOT_NODE);
+		} else {
+			int32_t leafCount = 0;
+			ok = qc_validate_tree_node(t, B3_ROOT_NODE, seen, &leafCount, 0) >= 0 && leafCount == t->proxyCount;
+		}
+	}
+
+	if (ok && requireNoMoved) {
+		for (int32_t i = 0; i < t->nodeEnd; ++i) {
+			if (b3IsNodeMoved(t->nodes + i)) {
+				ok = false;
+				break;
 			}
 		}
 	}
 
 	free(seen);
-	return true;
+	free(proxySeen);
+	return ok;
 }
 
-bool box3d_tree_validate(int32_t slot, bool requireNoEnlarged) {
-	return qc_validate_tree_struct(qc_get_tree_slot(slot), requireNoEnlarged);
+bool box3d_tree_validate(int32_t slot, bool requireNoMoved) {
+	return qc_validate_tree_struct(qc_get_tree_slot(slot), requireNoMoved);
 }
 
+// Snapshot layout: this 32-byte header, then nodeEnd b3TreeNode (32 B each), nodeEnd int32 parent links,
+// and proxyCapacity b3TreeProxy (24 B each). All three record types are pointer-free and padding-free, so
+// the bytes are identical on native and wasm32 builds.
 typedef struct qc_tree_file_hdr {
 	uint64_t version;
-	int32_t root;
-	int32_t nodeCount;
-	int32_t nodeCapacity;
+	int32_t nodeEnd;
+	int32_t pairFreeList;
 	int32_t proxyCount;
-	int32_t freeList;
-	int32_t reserved;
+	int32_t proxyCapacity;
+	int32_t proxyFreeList;
+	int32_t dfsOrdered;
 } qc_tree_file_hdr;
 
 _Static_assert(sizeof(qc_tree_file_hdr) == 32, "qc_tree_file_hdr size mismatch");
-_Static_assert(sizeof(b3TreeNode) == 48, "b3TreeNode size mismatch");
+_Static_assert(sizeof(b3TreeNode) == 32, "b3TreeNode size mismatch");
+_Static_assert(sizeof(b3TreeProxy) == 24, "b3TreeProxy size mismatch");
+
+#define QC_TREE_MAX_BYTES (64u * 1024u * 1024u)
+#define QC_TREE_MAX_COUNT (1 << 21)
+
+static uint64_t qc_tree_snapshot_size(int32_t nodeEnd, int32_t proxyCapacity) {
+	return (uint64_t)sizeof(qc_tree_file_hdr) +
+	       (uint64_t)nodeEnd * (uint64_t)(sizeof(b3TreeNode) + sizeof(int32_t)) +
+	       (uint64_t)proxyCapacity * (uint64_t)sizeof(b3TreeProxy);
+}
 
 int32_t box3d_tree_read_bytes(int32_t slot, uint8_t* outBytes, int32_t capacity) {
 	const b3DynamicTree* t = qc_get_tree_slot(slot);
-	if (t == NULL || t->nodeCapacity <= 0 || t->nodes == NULL) return -1;
-	uint64_t total64 = (uint64_t)sizeof(qc_tree_file_hdr) + (uint64_t)t->nodeCapacity * (uint64_t)sizeof(b3TreeNode);
-	if (total64 > 64 * 1024 * 1024) return -1;
+	if (t == NULL || t->nodes == NULL || t->parents == NULL || t->proxies == NULL) return -1;
+	if (t->nodeEnd < 2 || t->nodeEnd > t->nodeCapacity || t->proxyCapacity < 1) return -1;
+	uint64_t total64 = qc_tree_snapshot_size(t->nodeEnd, t->proxyCapacity);
+	if (total64 > QC_TREE_MAX_BYTES) return -1;
 	int32_t total = (int32_t)total64;
 	if (outBytes != NULL && capacity >= total) {
 		qc_tree_file_hdr hdr = {
 			.version = t->version,
-			.root = (int32_t)t->root,
-			.nodeCount = (int32_t)t->nodeCount,
-			.nodeCapacity = (int32_t)t->nodeCapacity,
-			.proxyCount = (int32_t)t->proxyCount,
-			.freeList = (int32_t)t->freeList,
-			.reserved = 0,
+			.nodeEnd = t->nodeEnd,
+			.pairFreeList = t->pairFreeList,
+			.proxyCount = t->proxyCount,
+			.proxyCapacity = t->proxyCapacity,
+			.proxyFreeList = t->proxyFreeList,
+			.dfsOrdered = t->dfsOrdered ? 1 : 0,
 		};
-		memcpy(outBytes, &hdr, sizeof(hdr));
-		memcpy(outBytes + sizeof(hdr), t->nodes, (size_t)t->nodeCapacity * sizeof(b3TreeNode));
+		size_t nodesBytes = (size_t)t->nodeEnd * sizeof(b3TreeNode);
+		size_t parentsBytes = (size_t)t->nodeEnd * sizeof(int32_t);
+		size_t proxiesBytes = (size_t)t->proxyCapacity * sizeof(b3TreeProxy);
+		uint8_t* dst = outBytes;
+		memcpy(dst, &hdr, sizeof(hdr));
+		dst += sizeof(hdr);
+		memcpy(dst, t->nodes, nodesBytes);
+		dst += nodesBytes;
+		memcpy(dst, t->parents, parentsBytes);
+		dst += parentsBytes;
+		memcpy(dst, t->proxies, proxiesBytes);
 	}
 	return total;
 }
 
+static void qc_free_tree_arrays(b3DynamicTree* t) {
+	b3Free(t->nodes, (size_t)t->nodeCapacity * sizeof(b3TreeNode));
+	b3Free(t->parents, (size_t)t->nodeCapacity * sizeof(int32_t));
+	b3Free(t->proxies, (size_t)t->proxyCapacity * sizeof(b3TreeProxy));
+	t->nodes = NULL;
+	t->parents = NULL;
+	t->proxies = NULL;
+}
+
 bool box3d_tree_load_bytes_at(int32_t slot, const uint8_t* bytes, int32_t byteCount, float scale) {
-	if (bytes == NULL || byteCount < (int32_t)sizeof(qc_tree_file_hdr) || byteCount > 64 * 1024 * 1024) return false;
+	if (bytes == NULL || byteCount < (int32_t)sizeof(qc_tree_file_hdr) || (uint32_t)byteCount > QC_TREE_MAX_BYTES) return false;
 	if (!isfinite(scale) || !(scale > 0.0f)) return false;
 
 	qc_tree_file_hdr hdr;
 	memcpy(&hdr, bytes, sizeof(hdr));
-	if (hdr.version != B3_DYNAMIC_TREE_VERSION || hdr.nodeCapacity <= 0 || hdr.nodeCapacity > (1 << 21)) {
-		return false;
-	}
-	uint64_t expected = (uint64_t)sizeof(qc_tree_file_hdr) + (uint64_t)hdr.nodeCapacity * (uint64_t)sizeof(b3TreeNode);
-	if (expected != (uint64_t)byteCount) return false;
+	if (hdr.version != B3_DYNAMIC_TREE_VERSION) return false;
+	if (hdr.nodeEnd < 2 || hdr.nodeEnd > QC_TREE_MAX_COUNT || (hdr.nodeEnd & 1) != 0) return false;
+	if (hdr.proxyCapacity < 1 || hdr.proxyCapacity > QC_TREE_MAX_COUNT) return false;
+	if (hdr.proxyCount < 0 || hdr.proxyCount > hdr.proxyCapacity) return false;
+	if (hdr.dfsOrdered != 0 && hdr.dfsOrdered != 1) return false;
+	if (qc_tree_snapshot_size(hdr.nodeEnd, hdr.proxyCapacity) != (uint64_t)byteCount) return false;
 
+	// The snapshot holds only the used node range, so the restored capacity equals nodeEnd, as in b3DynamicTree_Load.
 	b3DynamicTree temp;
 	memset(&temp, 0, sizeof(temp));
 	temp.version = hdr.version;
-	temp.root = hdr.root;
-	temp.nodeCount = hdr.nodeCount;
-	temp.nodeCapacity = hdr.nodeCapacity;
+	temp.nodeEnd = hdr.nodeEnd;
+	temp.nodeCapacity = hdr.nodeEnd;
+	temp.pairFreeList = hdr.pairFreeList;
 	temp.proxyCount = hdr.proxyCount;
-	temp.freeList = hdr.freeList;
+	temp.proxyCapacity = hdr.proxyCapacity;
+	temp.proxyFreeList = hdr.proxyFreeList;
+	temp.dfsOrdered = hdr.dfsOrdered != 0;
 
-	size_t nodesBytes = (size_t)hdr.nodeCapacity * sizeof(b3TreeNode);
+	size_t nodesBytes = (size_t)hdr.nodeEnd * sizeof(b3TreeNode);
+	size_t parentsBytes = (size_t)hdr.nodeEnd * sizeof(int32_t);
+	size_t proxiesBytes = (size_t)hdr.proxyCapacity * sizeof(b3TreeProxy);
 	temp.nodes = (b3TreeNode*)b3Alloc(nodesBytes);
-	if (temp.nodes == NULL) return false;
-	memcpy(temp.nodes, bytes + sizeof(hdr), nodesBytes);
+	temp.parents = (int32_t*)b3Alloc(parentsBytes);
+	temp.proxies = (b3TreeProxy*)b3Alloc(proxiesBytes);
+	if (temp.nodes == NULL || temp.parents == NULL || temp.proxies == NULL) {
+		qc_free_tree_arrays(&temp);
+		return false;
+	}
+	const uint8_t* src = bytes + sizeof(hdr);
+	memcpy(temp.nodes, src, nodesBytes);
+	src += nodesBytes;
+	memcpy(temp.parents, src, parentsBytes);
+	src += parentsBytes;
+	memcpy(temp.proxies, src, proxiesBytes);
 
-	for (int32_t i = 0; i < hdr.nodeCapacity; ++i) {
-		if ((temp.nodes[i].flags & b3_allocatedNode) != 0) {
-			temp.nodes[i].aabb.lowerBound = b3MulSV(scale, temp.nodes[i].aabb.lowerBound);
-			temp.nodes[i].aabb.upperBound = b3MulSV(scale, temp.nodes[i].aabb.upperBound);
-			if (!b3IsSaneAABB(temp.nodes[i].aabb)) {
-				b3Free(temp.nodes, nodesBytes);
-				return false;
-			}
+	// Empty nodes carry inverted infinite bounds, so the scale has to skip them.
+	for (int32_t i = 0; i < hdr.nodeEnd; ++i) {
+		b3TreeNode* node = temp.nodes + i;
+		if (b3IsEmptyNode(node)) continue;
+		node->aabb.lowerBound = b3MulSV(scale, node->aabb.lowerBound);
+		node->aabb.upperBound = b3MulSV(scale, node->aabb.upperBound);
+		if (!b3IsSaneAABB(node->aabb)) {
+			qc_free_tree_arrays(&temp);
+			return false;
 		}
 	}
 
 	if (!qc_validate_tree_struct(&temp, false)) {
-		b3Free(temp.nodes, nodesBytes);
+		qc_free_tree_arrays(&temp);
 		return false;
 	}
 
 	if (!ensure_tree_slot(slot)) {
-		b3Free(temp.nodes, nodesBytes);
+		qc_free_tree_arrays(&temp);
 		return false;
 	}
 	b3DynamicTree* owned = (b3DynamicTree*)malloc(sizeof(b3DynamicTree));
 	if (owned == NULL) {
-		b3Free(temp.nodes, nodesBytes);
+		qc_free_tree_arrays(&temp);
 		return false;
 	}
 	box3d_tree_free_at(slot);
@@ -1265,7 +1351,8 @@ static b3SATCache qc_sanitize_sat_hulls(const box3d_sat_cache* in, const b3HullD
 	}
 }
 
-static b3SATCache qc_sanitize_sat_hull_tri(const box3d_sat_cache* in, const b3HullData* hA) {
+// Shape A is the triangle (one face, three edges) and shape B is the hull in b3CollideTriangleAndHull.
+static b3SATCache qc_sanitize_sat_tri_hull(const box3d_sat_cache* in, const b3HullData* hB) {
 	b3SATCache zero = { 0 };
 	if (in == NULL || !isfinite(in->separation)) return zero;
 	b3SATCache c = { .separation = in->separation, .type = in->type, .indexA = in->indexA, .indexB = in->indexB, .hit = in->hit };
@@ -1280,12 +1367,12 @@ static b3SATCache qc_sanitize_sat_hull_tri(const box3d_sat_cache* in, const b3Hu
 		return c;
 	case 3:
 	case 7:
-		if ((int)c.indexB >= hA->faceCount) return zero;
+		if ((int)c.indexB >= hB->faceCount) return zero;
 		return c;
 	case 4:
 	case 8:
 		if (c.indexA >= 3) return zero;
-		if ((c.indexB & 1) != 0 || (int)c.indexB >= hA->edgeCount - 1) return zero;
+		if ((c.indexB & 1) != 0 || (int)c.indexB >= hB->edgeCount - 1) return zero;
 		return c;
 	default:
 		return zero;
@@ -1302,7 +1389,6 @@ static void qc_write_back_sat_cache(b3SATCache src, box3d_sat_cache* dst) {
 }
 
 static void qc_copy_local_manifold(const b3LocalManifold* m, const b3LocalManifoldPoint* pts, box3d_local_manifold* out) {
-	_Static_assert(sizeof(b3LocalManifoldPoint) == sizeof(box3d_local_manifold_point), "b3LocalManifoldPoint size mismatch");
 	memset(out, 0, sizeof(*out));
 	out->normal = (box3d_vec3){ m->normal.x, m->normal.y, m->normal.z };
 	out->triangleNormal = (box3d_vec3){ m->triangleNormal.x, m->triangleNormal.y, m->triangleNormal.z };
@@ -1311,14 +1397,19 @@ static void qc_copy_local_manifold(const b3LocalManifold* m, const b3LocalManifo
 	if (count > 64) count = 64;
 	out->pointCount = (int32_t)count;
 	out->triangleIndex = (int32_t)m->triangleIndex;
-	out->i1 = (int32_t)m->i1;
-	out->i2 = (int32_t)m->i2;
-	out->i3 = (int32_t)m->i3;
-	out->squaredDistance = m->squaredDistance;
 	out->feature = (int32_t)m->feature;
-	out->triangleFlags = (int32_t)m->triangleFlags;
-	if (count > 0) {
-		memcpy(out->points, pts, (size_t)count * sizeof(box3d_local_manifold_point));
+	for (int i = 0; i < count; ++i) {
+		const b3LocalManifoldPoint* src = pts + i;
+		box3d_local_manifold_point* dst = out->points + i;
+		dst->point = (box3d_vec3){ src->point.x, src->point.y, src->point.z };
+		dst->separation = src->separation;
+		dst->owner1 = src->pair.owner1;
+		dst->index1 = src->pair.index1;
+		dst->owner2 = src->pair.owner2;
+		dst->index2 = src->pair.index2;
+		dst->triangleIndex = (int32_t)src->triangleIndex;
+		dst->triangleFeature = (int32_t)src->triangleFeature;
+		dst->meshFlags = src->meshFlags;
 	}
 }
 
@@ -1420,50 +1511,50 @@ bool box3d_collide_hulls(
 	return true;
 }
 
-void box3d_collide_sphere_and_triangle(
-	float ax, float ay, float az, float ar,
-	const box3d_vec3 triB[3],
+void box3d_collide_triangle_and_sphere(
+	const box3d_vec3 triA[3],
+	float bx, float by, float bz, float br,
 	box3d_local_manifold* out
 ) {
-	b3Sphere sA = { .center = { ax, ay, az }, .radius = ar };
+	b3Sphere sB = { .center = { bx, by, bz }, .radius = br };
 	b3LocalManifoldPoint pts[64] = { 0 };
 	b3LocalManifold m = { .points = pts };
-	b3CollideSphereAndTriangle(&m, 64, &sA, (const b3Vec3*)triB);
+	b3CollideTriangleAndSphere(&m, 64, (const b3Vec3*)triA, &sB);
 	qc_copy_local_manifold(&m, pts, out);
 }
 
-void box3d_collide_capsule_and_triangle(
-	float a1x, float a1y, float a1z, float a2x, float a2y, float a2z, float ar,
-	const box3d_vec3 triB[3],
+void box3d_collide_triangle_and_capsule(
+	const box3d_vec3 triA[3],
+	float b1x, float b1y, float b1z, float b2x, float b2y, float b2z, float br,
 	box3d_simplex_cache* inoutCache,
 	box3d_local_manifold* out
 ) {
-	b3Capsule cA = { .center1 = { a1x, a1y, a1z }, .center2 = { a2x, a2y, a2z }, .radius = ar };
-	// Note swapped internal GJK proxies in b3CollideCapsuleAndTriangle: proxyA = triB (3), proxyB = capsuleA (2)!
+	b3Capsule cB = { .center1 = { b1x, b1y, b1z }, .center2 = { b2x, b2y, b2z }, .radius = br };
+	// GJK proxies in b3CollideTriangleAndCapsule: proxyA = triangleA (3 points), proxyB = capsuleB (2 points).
 	b3SimplexCache cache = qc_sanitize_simplex_cache(inoutCache, 3, 2);
 	b3LocalManifoldPoint pts[64] = { 0 };
 	b3LocalManifold m = { .points = pts };
-	b3CollideCapsuleAndTriangle(&m, 64, &cA, (const b3Vec3*)triB, &cache);
+	b3CollideTriangleAndCapsule(&m, 64, (const b3Vec3*)triA, &cB, &cache);
 	qc_write_back_simplex_cache(cache, inoutCache);
 	qc_copy_local_manifold(&m, pts, out);
 }
 
-bool box3d_collide_hull_and_triangle(
-	int32_t hullSlotA,
-	const box3d_vec3 triB[3],
-	int32_t triangleFlags,
+bool box3d_collide_triangle_and_hull(
+	const box3d_vec3 triA[3],
+	int32_t hullSlotB,
+	bool enableSpeculative,
 	box3d_sat_cache* inoutCache,
 	box3d_local_manifold* out
 ) {
-	const b3HullData* hA = box3d_get_hull_slot(hullSlotA);
-	if (hA == NULL || triB == NULL || out == NULL) return false;
-	b3SATCache cache = qc_sanitize_sat_hull_tri(inoutCache, hA);
+	const b3HullData* hB = box3d_get_hull_slot(hullSlotB);
+	if (hB == NULL || triA == NULL || out == NULL) return false;
+	b3SATCache cache = qc_sanitize_sat_tri_hull(inoutCache, hB);
 	b3LocalManifoldPoint pts[64] = { 0 };
 	b3LocalManifold m = { .points = pts };
-	b3Vec3 v1 = { triB[0].x, triB[0].y, triB[0].z };
-	b3Vec3 v2 = { triB[1].x, triB[1].y, triB[1].z };
-	b3Vec3 v3 = { triB[2].x, triB[2].y, triB[2].z };
-	b3CollideHullAndTriangle(&m, 64, hA, v1, v2, v3, (int)triangleFlags, &cache);
+	b3Vec3 v1 = { triA[0].x, triA[0].y, triA[0].z };
+	b3Vec3 v2 = { triA[1].x, triA[1].y, triA[1].z };
+	b3Vec3 v3 = { triA[2].x, triA[2].y, triA[2].z };
+	b3CollideTriangleAndHull(&m, 64, v1, v2, v3, hB, &cache, enableSpeculative);
 	qc_write_back_sat_cache(cache, inoutCache);
 	qc_copy_local_manifold(&m, pts, out);
 	return true;

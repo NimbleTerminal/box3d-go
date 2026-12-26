@@ -31,7 +31,7 @@ enum {
 	BOX3D_DRAW_OPT_CONTACT_FEATURES = 1u << 8,
 	BOX3D_DRAW_OPT_CONTACT_NORMALS  = 1u << 9,
 	BOX3D_DRAW_OPT_CONTACT_FORCES   = 1u << 10,
-	BOX3D_DRAW_OPT_FRICTION_FORCES  = 1u << 11,
+	BOX3D_DRAW_OPT_SLEEP            = 1u << 11,
 	BOX3D_DRAW_OPT_ISLANDS          = 1u << 12,
 };
 
@@ -41,7 +41,7 @@ typedef struct box3d_debug_draw_opts {
 	float jointScale;
 	uint32_t cbMask;
 	uint32_t optionBits;
-	int32_t drawAnchorA;
+	int32_t drawAnchorA; /* non-zero draws joint anchors on body A (b3DebugDraw::drawAnchorA is a bool) */
 	int32_t pad;
 } box3d_debug_draw_opts;
 
@@ -70,10 +70,10 @@ typedef struct box3d_rec_query_info {
 	int32_t type;
 	int32_t hitCount;
 	int32_t pad;
-	char name[48];
+	char name[72];
 } box3d_rec_query_info;
 
-_Static_assert(sizeof(box3d_rec_query_info) == 160, "box3d_rec_query_info size mismatch");
+_Static_assert(sizeof(box3d_rec_query_info) == 184, "box3d_rec_query_info size mismatch");
 
 typedef struct box3d_rec_query_hit {
 	uint64_t packedShapeId;

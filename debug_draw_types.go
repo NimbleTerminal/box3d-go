@@ -194,7 +194,7 @@ type DestroyDebugShapeCallback func(userShape any)
 // DebugDraw configures callbacks and visual options for World.Draw and RecPlayer.DrawFrameQueries (mirrors b3DebugDraw).
 // Always start from DefaultDebugDraw().
 type DebugDraw struct {
-	DrawShape     func(userShape any, transform Transform, color HexColor) bool
+	DrawShape     func(userShape any, transform Transform, color HexColor)
 	DrawSegment   func(p1, p2 Pos, color HexColor)
 	DrawTransform func(transform Transform)
 	DrawPoint     func(p Pos, size float32, color HexColor)
@@ -212,14 +212,14 @@ type DebugDraw struct {
 	DrawJointExtras     bool
 	DrawAABBs           bool
 	DrawMass            bool
+	DrawSleep           bool
 	DrawBodyNames       bool
 	DrawContacts        bool
-	DrawAnchorA         int
+	DrawAnchorA         bool
 	DrawGraphColors     bool
 	DrawContactFeatures bool
 	DrawContactNormals  bool
 	DrawContactForces   bool
-	DrawFrictionForces  bool
 	DrawIslands         bool
 }
 
@@ -231,7 +231,7 @@ func DefaultDebugDraw() DebugDraw {
 			LowerBound: Vec3{X: -h, Y: -h, Z: -h},
 			UpperBound: Vec3{X: h, Y: h, Z: h},
 		},
-		ForceScale: 1.0,
+		ForceScale: 0.001,
 		JointScale: 1.0,
 	}
 }

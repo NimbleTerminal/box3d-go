@@ -5,9 +5,9 @@ import "math"
 // Additional upstream constants from box3d/constants.h and box3d/base.h.
 const (
 	// MaxShapeCastPoints is the maximum vertex count in a ShapeProxy (B3_MAX_SHAPE_CAST_POINTS).
-	MaxShapeCastPoints = 64
+	MaxShapeCastPoints = 128
 
-	// MaxCompoundMeshMaterials is the maximum per-mesh material remap slots on a CompoundMeshDef (B3_MAX_COMPOUND_MESH_MATERIALS).
+	// MaxCompoundMeshMaterials is the maximum per-mesh material remap slots on a CompoundMeshDef (a box3d-go limit; upstream no longer caps it).
 	MaxCompoundMeshMaterials = 4
 
 	// DynamicTreeNull is the null proxy / node index in DynamicTree (B3_NULL_INDEX).
@@ -301,23 +301,6 @@ func GetLengthUnitsPerMeter() float32 {
 	lu := backendGetLengthUnitsPerMeter()
 	setCurrentLengthUnits(lu)
 	return lu
-}
-
-// SetStallThreshold sets the CCD / tree diagnostic stall logging threshold in seconds (b3SetStallThreshold).
-func SetStallThreshold(seconds float32) error {
-	if !isFinite32(seconds) {
-		return ErrNonFinite
-	}
-	if seconds <= 0 || seconds > 1.0e6 {
-		return ErrInvalidConfig
-	}
-	backendSetStallThreshold(seconds)
-	return nil
-}
-
-// GetStallThreshold returns the current stall threshold in seconds (b3GetStallThreshold).
-func GetStallThreshold() float32 {
-	return backendGetStallThreshold()
 }
 
 // WorldCount returns the number of currently active Box3D worlds (b3GetWorldCount).
@@ -737,18 +720,6 @@ func (w World) Explode(def ExplosionDef) error {
 	return backendWorldExplode(w.Store(), def)
 }
 
-// RebuildStaticTree rebuilds w's static broad-phase BVH for optimal query performance after
-// batch-inserting static geometry (b3World_RebuildStaticTree).
-func (w World) RebuildStaticTree() error {
-	if !isWorldLive(w) {
-		return ErrInvalidWorld
-	}
-	if isWorldMutationLocked(w.index1 - 1) {
-		return ErrWorldLocked
-	}
-	return backendWorldRebuildStaticTree(w.Store())
-}
-
 // DumpMemoryStats logs a breakdown of w's internal memory usage via Box3D's log callback (b3World_DumpMemoryStats).
 func (w World) DumpMemoryStats() error {
 	if !isWorldLive(w) {
@@ -758,42 +729,6 @@ func (w World) DumpMemoryStats() error {
 		return ErrWorldLocked
 	}
 	return backendWorldDumpMemoryStats(w.Store())
-}
-
-// DumpShapeBounds writes leaf AABBs for bodyType's broad-phase tree to "box3d_bounds.txt" (b3World_DumpShapeBounds).
-func (w World) DumpShapeBounds(bodyType BodyType) error {
-	if !isWorldLive(w) {
-		return ErrInvalidWorld
-	}
-	if isWorldStepLocked(w.index1 - 1) {
-		return ErrWorldLocked
-	}
-	if bodyType < StaticBody || bodyType > DynamicBody {
-		return ErrInvalidConfig
-	}
-	return backendWorldDumpShapeBounds(w.Store(), int32(bodyType))
-}
-
-// DumpAwake dumps awake bodies and touching static bodies to "box3d_dump.inl" (b3World_DumpAwake).
-func (w World) DumpAwake() error {
-	if !isWorldLive(w) {
-		return ErrInvalidWorld
-	}
-	if isWorldStepLocked(w.index1 - 1) {
-		return ErrWorldLocked
-	}
-	return backendWorldDumpAwake(w.Store())
-}
-
-// Dump dumps awake bodies to "box3d_dump.inl" (b3World_Dump).
-func (w World) Dump() error {
-	if !isWorldLive(w) {
-		return ErrInvalidWorld
-	}
-	if isWorldStepLocked(w.index1 - 1) {
-		return ErrWorldLocked
-	}
-	return backendWorldDump(w.Store())
 }
 
 // ---------------------------------------------------------------------------
@@ -952,12 +887,12 @@ func (b Body) WorldInverseRotationalInertia() (Matrix3, error) {
 	return backendBodyGetWorldInverseRotationalInertia(b.packed())
 }
 
-// LocalCenterOfMass returns b's center of mass in body-local coordinates (b3Body_GetLocalCenterOfMass).
-func (b Body) LocalCenterOfMass() (Vec3, error) {
+// LocalCenter returns b's center of mass in body-local coordinates (b3Body_GetLocalCenter).
+func (b Body) LocalCenter() (Vec3, error) {
 	if !b.checkWorldLive() {
 		return Vec3{}, ErrInvalidBody
 	}
-	return backendBodyGetLocalCenterOfMass(b.packed())
+	return backendBodyGetLocalCenter(b.packed())
 }
 
 // MassData returns b's mass, local center of mass, and local rotational inertia tensor (b3Body_GetMassData).
@@ -1116,53 +1051,25 @@ func (b Body) Enable() error {
 	return backendBodyEnable(b.packed())
 }
 
-// MotionLocks returns b's per-axis linear and angular motion locks (b3Body_GetMotionLocks).
-func (b Body) MotionLocks() (MotionLocks, error) {
+// IsFixedRotation reports whether b's rotation is fully locked (b3Body_IsFixedRotation).
+func (b Body) IsFixedRotation() (bool, error) {
 	if !b.checkWorldLive() {
-		return MotionLocks{}, ErrInvalidBody
+		return false, ErrInvalidBody
 	}
-	mask, err := backendBodyGetMotionLocks(b.packed())
-	if err != nil {
-		return MotionLocks{}, err
-	}
-	return MotionLocks{
-		LinearX:  (mask & (1 << 0)) != 0,
-		LinearY:  (mask & (1 << 1)) != 0,
-		LinearZ:  (mask & (1 << 2)) != 0,
-		AngularX: (mask & (1 << 3)) != 0,
-		AngularY: (mask & (1 << 4)) != 0,
-		AngularZ: (mask & (1 << 5)) != 0,
-	}, nil
+	return backendBodyIsFixedRotation(b.packed())
 }
 
-// SetMotionLocks updates b's per-axis linear and angular motion locks (b3Body_SetMotionLocks).
-func (b Body) SetMotionLocks(locks MotionLocks) error {
+// SetFixedRotation fully locks or releases b's rotation; locking also zeroes its angular velocity
+// (b3Body_SetFixedRotation). Per-axis linear locks and planar rotation locks are now expressed with a
+// MotionLockJoint instead of a body setting.
+func (b Body) SetFixedRotation(flag bool) error {
 	if !b.checkWorldLive() {
 		return ErrInvalidBody
 	}
 	if isWorldMutationLocked(b.world0) {
 		return ErrWorldLocked
 	}
-	var mask uint8
-	if locks.LinearX {
-		mask |= 1 << 0
-	}
-	if locks.LinearY {
-		mask |= 1 << 1
-	}
-	if locks.LinearZ {
-		mask |= 1 << 2
-	}
-	if locks.AngularX {
-		mask |= 1 << 3
-	}
-	if locks.AngularY {
-		mask |= 1 << 4
-	}
-	if locks.AngularZ {
-		mask |= 1 << 5
-	}
-	return backendBodySetMotionLocks(b.packed(), mask)
+	return backendBodySetFixedRotation(b.packed(), flag)
 }
 
 // IsBullet reports whether b uses full CCD against dynamic bodies (b3Body_IsBullet).
@@ -1533,12 +1440,12 @@ func (s Shape) ClosestPoint(target Vec3) (Vec3, error) {
 
 // ApplyWind applies aerodynamic drag and lift forces/torques from wind onto convex shape s if attached to an
 // enabled DynamicBody (b3Shape_ApplyWind).
-func (s Shape) ApplyWind(wind Vec3, drag, lift, maxSpeed float32, wake bool) error {
+func (s Shape) ApplyWind(wind Vec3, drag, lift float32, wake bool) error {
 	if !s.checkWorldLive() {
 		return ErrInvalidShape
 	}
-	if err := validateApplyWind(wind, drag, lift, maxSpeed); err != nil {
+	if err := validateApplyWind(wind, drag, lift); err != nil {
 		return err
 	}
-	return backendShapeApplyWind(s.packed(), wind, drag, lift, maxSpeed, wake)
+	return backendShapeApplyWind(s.packed(), wind, drag, lift, wake)
 }

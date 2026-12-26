@@ -340,12 +340,7 @@ func (w World) CreateBody(def BodyDef) (Body, error) {
 		AngularDamping:         def.AngularDamping,
 		GravityScale:           def.GravityScale,
 		SleepThreshold:         def.SleepThreshold,
-		LockLinearX:            def.MotionLocks.LinearX,
-		LockLinearY:            def.MotionLocks.LinearY,
-		LockLinearZ:            def.MotionLocks.LinearZ,
-		LockAngularX:           def.MotionLocks.AngularX,
-		LockAngularY:           def.MotionLocks.AngularY,
-		LockAngularZ:           def.MotionLocks.AngularZ,
+		FixedRotation:          def.FixedRotation,
 		EnableSleep:            def.EnableSleep,
 		IsAwake:                def.IsAwake,
 		IsBullet:               def.IsBullet,
@@ -487,12 +482,12 @@ func (b Body) SetTargetTransform(target Transform, dt float32, wake bool) error 
 	return nil
 }
 
-// WorldCenterOfMass returns the body's center-of-mass position in world space.
-func (b Body) WorldCenterOfMass() (Pos, error) {
+// WorldCenter returns the body's center-of-mass position in world space (b3Body_GetWorldCenter).
+func (b Body) WorldCenter() (Pos, error) {
 	if !b.checkWorldLive() {
 		return Pos{}, ErrInvalidBody
 	}
-	x, y, z, ok := box3dc.BodyGetWorldCenterOfMass(b.packed())
+	x, y, z, ok := box3dc.BodyGetWorldCenter(b.packed())
 	if !ok {
 		return Pos{}, ErrInvalidBody
 	}

@@ -152,7 +152,11 @@ func drStageDebugDrawOpts(e *wasmExports, dr *wasmDRExports, draw *DebugDraw) {
 	drPutF32(28, draw.JointScale)
 	drPutU32(32, cbMask)
 	drPutU32(36, optBits)
-	drPutI32(40, int32(draw.DrawAnchorA))
+	anchorA := int32(0)
+	if draw.DrawAnchorA {
+		anchorA = 1
+	}
+	drPutI32(40, anchorA)
 	drPutI32(44, 0)
 	js.CopyBytesToJS(e.memView(dr.drPtr, 48), wasmDRBuf[:48])
 }
@@ -399,8 +403,8 @@ func backendRecPlayerGetFrameQuery(slot, index int32) (RecQueryInfo, bool) {
 	if dr.playerGetFrameQuery.Invoke(int(slot), int(index)).Int() == 0 {
 		return RecQueryInfo{}, false
 	}
-	js.CopyBytesToGo(wasmDRBuf[:160], e.memView(dr.drPtr, 160))
-	name := cBytesToString(wasmDRBuf[112:160])
+	js.CopyBytesToGo(wasmDRBuf[:184], e.memView(dr.drPtr, 184))
+	name := cBytesToString(wasmDRBuf[112:184])
 	return RecQueryInfo{
 		Type: RecQueryType(drGetI32(100)),
 		Filter: QueryFilter{

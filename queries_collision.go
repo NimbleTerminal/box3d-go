@@ -1327,7 +1327,8 @@ func (t DynamicTree) MoveProxy(proxyID int, aabb AABB) error {
 	return nil
 }
 
-// EnlargeProxy updates leaf proxyID to aabb and enlarges ancestor AABBs in-place without tree rotation (mirrors b3DynamicTree_EnlargeProxy).
+// EnlargeProxy updates leaf proxyID to aabb and enlarges ancestor AABBs in-place without tree rotation, marking the
+// touched nodes as moved until the next Rebuild(false) (mirrors b3DynamicTree_EnlargeProxy).
 func (t DynamicTree) EnlargeProxy(proxyID int, aabb AABB) error {
 	if proxyID < 0 {
 		return ErrInvalidDynamicTree
@@ -1350,7 +1351,7 @@ func (t DynamicTree) EnlargeProxy(proxyID int, aabb AABB) error {
 	return nil
 }
 
-// SetCategoryBits updates the collision category bitmask of leaf proxyID and its ancestors (mirrors b3DynamicTree_SetCategoryBits).
+// SetCategoryBits updates the collision category bitmask of leaf proxyID (mirrors b3DynamicTree_SetCategoryBits).
 func (t DynamicTree) SetCategoryBits(proxyID int, categoryBits uint64) error {
 	if proxyID < 0 {
 		return ErrInvalidDynamicTree
@@ -1624,8 +1625,8 @@ func (t DynamicTree) ByteCount() (int, error) {
 	return inf.byteCount, err
 }
 
-// Validate checks t's internal binary tree structure, parent/child links, heights, AABB containment, category masks, and freelist
-// without triggering C abort traps (mirrors b3DynamicTree_Validate).
+// Validate checks t's internal binary tree structure, parent/child links, heights, AABB containment, moved flags, proxy
+// back-links, and both free lists without triggering C abort traps (mirrors b3DynamicTree_Validate).
 func (t DynamicTree) Validate() error {
 	slot, err := beginTreeRead(t)
 	if err != nil {
@@ -1638,9 +1639,9 @@ func (t DynamicTree) Validate() error {
 	return nil
 }
 
-// ValidateNoEnlarged checks Validate() and additionally verifies that no allocated node in t is flagged as enlarged
-// (mirrors b3DynamicTree_ValidateNoEnlarged).
-func (t DynamicTree) ValidateNoEnlarged() error {
+// ValidateNoMoved checks Validate() and additionally verifies that no node in t is flagged as moved, which is the
+// state EnlargeProxy leaves behind until Rebuild(false) (mirrors b3DynamicTree_ValidateNoMoved).
+func (t DynamicTree) ValidateNoMoved() error {
 	slot, err := beginTreeRead(t)
 	if err != nil {
 		return err
@@ -2480,24 +2481,37 @@ type FeaturePair struct {
 	Index2 uint8
 }
 
+// MeshContactFlags is a debug bitmask describing how a mesh contact point was generated (mirrors b3MeshContactFlags).
+type MeshContactFlags uint8
+
+const (
+	// MeshContactHullFace marks a point whose normal is a hull face normal.
+	MeshContactHullFace MeshContactFlags = 0x01
+	// MeshContactSnapped marks a point whose normal was snapped to the triangle normal.
+	MeshContactSnapped MeshContactFlags = 0x02
+	// MeshContactDeep marks a point that is considered deep (2 * linear slop).
+	MeshContactDeep MeshContactFlags = 0x04
+)
+
 // LocalManifoldPoint holds one contact witness point and signed separation (negative for overlap) in frame A (mirrors b3LocalManifoldPoint).
 type LocalManifoldPoint struct {
 	Point         Vec3
 	Separation    float32
 	Pair          FeaturePair
 	TriangleIndex int32
+	// TriangleFeature is the triangle feature this point came from, for mesh contacts.
+	TriangleFeature TriangleFeature
+	// MeshFlags describes how this point was generated, for mesh contacts.
+	MeshFlags MeshContactFlags
 }
 
 // LocalManifold holds the geometric contact manifold produced by Collide* functions in frame A (mirrors b3LocalManifold).
 type LocalManifold struct {
-	Normal          Vec3
-	TriangleNormal  Vec3
-	Points          []LocalManifoldPoint
-	TriangleIndex   int32
-	I1, I2, I3      int32
-	SquaredDistance float32
-	Feature         TriangleFeature
-	TriangleFlags   MeshEdgeFlags
+	Normal         Vec3
+	TriangleNormal Vec3
+	Points         []LocalManifoldPoint
+	TriangleIndex  int32
+	Feature        TriangleFeature
 }
 
 func validateTrianglePoints(tri [3]Vec3) error {
@@ -2630,39 +2644,45 @@ func CollideHulls(hullA, hullB Hull, transformBtoA LocalTransform, cache *SATCac
 	return m, nil
 }
 
-// CollideSphereAndTriangle computes the contact manifold between sphereA and triangleB in frame A (mirrors b3CollideSphereAndTriangle).
-func CollideSphereAndTriangle(sphereA Sphere, triangleB [3]Vec3) (LocalManifold, error) {
-	if err := validateSphere(sphereA); err != nil {
+// CollideTriangleAndSphere computes the contact manifold between triangleA and sphereB, both in the same frame. The
+// normal points from the triangle to the sphere and back-side contact is culled (mirrors b3CollideTriangleAndSphere).
+func CollideTriangleAndSphere(triangleA [3]Vec3, sphereB Sphere) (LocalManifold, error) {
+	if err := validateTrianglePoints(triangleA); err != nil {
 		return LocalManifold{}, err
 	}
-	if err := validateTrianglePoints(triangleB); err != nil {
+	if err := validateSphere(sphereB); err != nil {
 		return LocalManifold{}, err
 	}
-	return backendCollideSphereAndTriangle(sphereA, triangleB), nil
+	return backendCollideTriangleAndSphere(triangleA, sphereB), nil
 }
 
-// CollideCapsuleAndTriangle computes the contact manifold between capsuleA and triangleB in frame A (cache may be nil; mirrors b3CollideCapsuleAndTriangle).
-func CollideCapsuleAndTriangle(capsuleA Capsule, triangleB [3]Vec3, cache *SimplexCache) (LocalManifold, error) {
-	if err := validateCapsule(capsuleA); err != nil {
+// CollideTriangleAndCapsule computes the contact manifold between triangleA and capsuleB, both in the same frame. The
+// normal points from the triangle to the capsule and back-side contact is culled (cache may be nil; mirrors
+// b3CollideTriangleAndCapsule).
+func CollideTriangleAndCapsule(triangleA [3]Vec3, capsuleB Capsule, cache *SimplexCache) (LocalManifold, error) {
+	if err := validateTrianglePoints(triangleA); err != nil {
 		return LocalManifold{}, err
 	}
-	if err := validateTrianglePoints(triangleB); err != nil {
+	if err := validateCapsule(capsuleB); err != nil {
 		return LocalManifold{}, err
 	}
-	return backendCollideCapsuleAndTriangle(capsuleA, triangleB, cache), nil
+	return backendCollideTriangleAndCapsule(triangleA, capsuleB, cache), nil
 }
 
-// CollideHullAndTriangle computes the SAT contact manifold between hullA and triangleB with edge concavity flags (cache may be nil; mirrors b3CollideHullAndTriangle).
-func CollideHullAndTriangle(hullA Hull, triangleB [3]Vec3, triangleFlags MeshEdgeFlags, cache *SATCache) (LocalManifold, error) {
-	if err := validateTrianglePoints(triangleB); err != nil {
+// CollideTriangleAndHull computes the SAT contact manifold between triangleA, given in hullB's local frame, and hullB.
+// The normal points from the triangle to the hull. enableSpeculative widens the contact margin from the mesh rest
+// offset to the speculative distance (cache may be nil; out-of-range cache entries are safely sanitized; mirrors
+// b3CollideTriangleAndHull).
+func CollideTriangleAndHull(triangleA [3]Vec3, hullB Hull, cache *SATCache, enableSpeculative bool) (LocalManifold, error) {
+	if err := validateTrianglePoints(triangleA); err != nil {
 		return LocalManifold{}, err
 	}
 	assetMu.Lock()
 	defer assetMu.Unlock()
-	if !hullPool.isUserValid(hullA.index1, hullA.generation) {
+	if !hullPool.isUserValid(hullB.index1, hullB.generation) {
 		return LocalManifold{}, ErrInvalidHull
 	}
-	m, ok := backendCollideHullAndTriangle(int32(hullA.index1-1), triangleB, int32(triangleFlags), cache)
+	m, ok := backendCollideTriangleAndHull(triangleA, int32(hullB.index1-1), enableSpeculative, cache)
 	if !ok {
 		return LocalManifold{}, ErrInvalidHull
 	}

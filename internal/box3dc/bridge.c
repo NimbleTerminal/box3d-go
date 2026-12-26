@@ -28,7 +28,7 @@ bool box3d_is_double_precision(void) {
 	return b3IsDoublePrecision();
 }
 
-int32_t box3d_get_byte_count(void) {
+int64_t box3d_get_byte_count(void) {
 	return b3GetByteCount();
 }
 
@@ -201,14 +201,7 @@ uint64_t box3d_create_body(uint32_t packedWorldId, const box3d_body_def* in) {
 	def.angularDamping = in->angularDamping;
 	def.gravityScale = in->gravityScale;
 	def.sleepThreshold = in->sleepThreshold;
-	def.motionLocks = (b3MotionLocks){
-		.linearX = in->lockLinearX,
-		.linearY = in->lockLinearY,
-		.linearZ = in->lockLinearZ,
-		.angularX = in->lockAngularX,
-		.angularY = in->lockAngularY,
-		.angularZ = in->lockAngularZ,
-	};
+	def.fixedRotation = in->fixedRotation;
 	def.enableSleep = in->enableSleep;
 	def.isAwake = in->isAwake;
 	def.isBullet = in->isBullet;
@@ -281,12 +274,12 @@ bool box3d_body_set_target_transform(uint64_t packedBodyId, box3d_pos_scalar px,
 	return true;
 }
 
-bool box3d_body_get_world_center_of_mass(uint64_t packedBodyId, box3d_pos_scalar* px, box3d_pos_scalar* py, box3d_pos_scalar* pz) {
+bool box3d_body_get_world_center(uint64_t packedBodyId, box3d_pos_scalar* px, box3d_pos_scalar* py, box3d_pos_scalar* pz) {
 	b3BodyId bid = b3LoadBodyId(packedBodyId);
 	if (!b3Body_IsValid(bid)) {
 		return false;
 	}
-	b3Pos com = b3Body_GetWorldCenterOfMass(bid);
+	b3Pos com = b3Body_GetWorldCenter(bid);
 	*px = com.x;
 	*py = com.y;
 	*pz = com.z;
@@ -390,7 +383,7 @@ int32_t box3d_body_apply_force(uint64_t packedBodyId, float fx, float fy, float 
 		    fabs(ax) > 1.0e12 || fabs(ay) > 1.0e12 || fabs(az) > 1.0e12) {
 			return BOX3D_STATUS_INVALID_CONFIG;
 		}
-		b3Pos com = b3Body_GetWorldCenterOfMass(bid);
+		b3Pos com = b3Body_GetWorldCenter(bid);
 		double rx = (double)pt.x - (double)com.x;
 		double ry = (double)pt.y - (double)com.y;
 		double rz = (double)pt.z - (double)com.z;
@@ -469,7 +462,7 @@ int32_t box3d_body_apply_linear_impulse(uint64_t packedBodyId, float ix, float i
 		if (!box3d_is_safe_linear_vel_delta(bid, (b3Vec3){ (float)dvx, (float)dvy, (float)dvz })) {
 			return BOX3D_STATUS_INVALID_CONFIG;
 		}
-		b3Pos com = b3Body_GetWorldCenterOfMass(bid);
+		b3Pos com = b3Body_GetWorldCenter(bid);
 		double rx = (double)pt.x - (double)com.x;
 		double ry = (double)pt.y - (double)com.y;
 		double rz = (double)pt.z - (double)com.z;

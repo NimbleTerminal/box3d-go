@@ -27,7 +27,7 @@ static inline void dr_put_f64(uint8_t* p, double v) { memcpy(p, &v, sizeof(v)); 
 // DebugDraw C -> Host Callbacks
 // ---------------------------------------------------------------------------
 
-static bool dr_cb_draw_shape(void* userShape, b3WorldTransform xf, b3HexColor color, void* context) {
+static void dr_cb_draw_shape(void* userShape, b3WorldTransform xf, b3HexColor color, void* context) {
 	int32_t slot = (int32_t)(intptr_t)context;
 	uint8_t buf[52];
 	dr_put_u64(buf + 0, (uint64_t)(uintptr_t)userShape);
@@ -39,7 +39,7 @@ static bool dr_cb_draw_shape(void* userShape, b3WorldTransform xf, b3HexColor co
 	dr_put_f32(buf + 40, xf.q.v.z);
 	dr_put_f32(buf + 44, xf.q.s);
 	dr_put_u32(buf + 48, (uint32_t)color);
-	return box3d_invoke_host_callback(BOX3D_CB_DRAW_SHAPE, slot, buf, 52) != 0;
+	(void)box3d_invoke_host_callback(BOX3D_CB_DRAW_SHAPE, slot, buf, 52);
 }
 
 static void dr_cb_draw_segment(b3Pos p1, b3Pos p2, b3HexColor color, void* context) {
@@ -171,14 +171,14 @@ static void dr_build_debug_draw(b3DebugDraw* d, int32_t callSlot, const box3d_de
 	d->drawJointExtras     = (opts->optionBits & BOX3D_DRAW_OPT_JOINT_EXTRAS) != 0;
 	d->drawBounds          = (opts->optionBits & BOX3D_DRAW_OPT_BOUNDS) != 0;
 	d->drawMass            = (opts->optionBits & BOX3D_DRAW_OPT_MASS) != 0;
+	d->drawSleep           = (opts->optionBits & BOX3D_DRAW_OPT_SLEEP) != 0;
 	d->drawBodyNames       = (opts->optionBits & BOX3D_DRAW_OPT_BODY_NAMES) != 0;
 	d->drawContacts        = (opts->optionBits & BOX3D_DRAW_OPT_CONTACTS) != 0;
-	d->drawAnchorA         = (int)opts->drawAnchorA;
+	d->drawAnchorA         = opts->drawAnchorA != 0;
 	d->drawGraphColors     = (opts->optionBits & BOX3D_DRAW_OPT_GRAPH_COLORS) != 0;
 	d->drawContactFeatures = (opts->optionBits & BOX3D_DRAW_OPT_CONTACT_FEATURES) != 0;
 	d->drawContactNormals  = (opts->optionBits & BOX3D_DRAW_OPT_CONTACT_NORMALS) != 0;
 	d->drawContactForces   = (opts->optionBits & BOX3D_DRAW_OPT_CONTACT_FORCES) != 0;
-	d->drawFrictionForces  = (opts->optionBits & BOX3D_DRAW_OPT_FRICTION_FORCES) != 0;
 	d->drawIslands         = (opts->optionBits & BOX3D_DRAW_OPT_ISLANDS) != 0;
 	d->context = (void*)(intptr_t)callSlot;
 }
@@ -368,14 +368,14 @@ int32_t box3d_rec_player_create_at(int32_t slot, const uint8_t* data, int32_t si
 	if (hst != BOX3D_STATUS_OK) return hst;
 
 	if (g_player_slots[slot] != NULL) {
-		b3RecPlayer_Destroy(g_player_slots[slot]);
+		b3DestroyPlayer(g_player_slots[slot]);
 		g_player_slots[slot] = NULL;
 	}
 	float prevScale = b3GetLengthUnitsPerMeter();
 #if defined(__wasi__)
 	workerCount = 1;
 #endif
-	b3RecPlayer* p = b3RecPlayer_Create(data, (int)size, (int)workerCount);
+	b3RecPlayer* p = b3CreatePlayer(data, (int)size, (int)workerCount);
 	if (p == NULL) {
 		b3SetLengthUnitsPerMeter(prevScale);
 		return BOX3D_STATUS_INVALID_CONFIG;
@@ -390,7 +390,7 @@ int32_t box3d_rec_player_create_at(int32_t slot, const uint8_t* data, int32_t si
 void box3d_rec_player_free_at(int32_t slot) {
 	if (slot < 0 || slot >= BOX3D_MAX_REC_PLAYERS) return;
 	if (g_player_slots[slot] != NULL) {
-		b3RecPlayer_Destroy(g_player_slots[slot]);
+		b3DestroyPlayer(g_player_slots[slot]);
 		g_player_slots[slot] = NULL;
 		g_player_world0[slot] = 0;
 	}

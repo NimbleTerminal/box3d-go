@@ -16,7 +16,7 @@ box3d-go/
 │   ├── bridge.h, bridge.c         # flat pointer-free C17 bridge + _Static_assert checks
 │   ├── bridge.go                  # CGo bindings + unsafe.Sizeof layout assertions
 │   ├── wasm_abi.c                 # wasm32-wasi reactor exports & scratch buffer ABI
-│   └── box3d_vendor/              # vendored Erin Catto Box3D v0.1.0 C17 headers & sources
+│   └── box3d_vendor/              # vendored Erin Catto Box3D 0.2.0-dev C17 headers & sources
 ├── cmd/box3d-wasm-assets/         # embeds box3d.wasm + box3d-shim.js for web builds
 └── examples/
     ├── falling-box/               # dependency-free CLI example

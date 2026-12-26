@@ -70,16 +70,11 @@ func fromCLocalManifold(m box3dc.LocalManifold) LocalManifold {
 		copy(pts, src)
 	}
 	return LocalManifold{
-		Normal:          *(*Vec3)(unsafe.Pointer(&m.Normal)),
-		TriangleNormal:  *(*Vec3)(unsafe.Pointer(&m.TriangleNormal)),
-		Points:          pts,
-		TriangleIndex:   m.TriangleIndex,
-		I1:              m.I1,
-		I2:              m.I2,
-		I3:              m.I3,
-		SquaredDistance: m.SquaredDistance,
-		Feature:         TriangleFeature(m.Feature),
-		TriangleFlags:   MeshEdgeFlags(m.TriangleFlags),
+		Normal:         *(*Vec3)(unsafe.Pointer(&m.Normal)),
+		TriangleNormal: *(*Vec3)(unsafe.Pointer(&m.TriangleNormal)),
+		Points:         pts,
+		TriangleIndex:  m.TriangleIndex,
+		Feature:        TriangleFeature(m.Feature),
 	}
 }
 
@@ -351,8 +346,8 @@ func backendTreeGetInfo(slot int32) (treeInfo, bool) {
 	}, true
 }
 
-func backendTreeValidate(slot int32, requireNoEnlarged bool) bool {
-	return box3dc.TreeValidate(slot, requireNoEnlarged)
+func backendTreeValidate(slot int32, requireNoMoved bool) bool {
+	return box3dc.TreeValidate(slot, requireNoMoved)
 }
 
 func backendTreeBytes(slot int32) ([]byte, bool) {
@@ -639,34 +634,34 @@ func backendCollideHulls(hullSlotA, hullSlotB int32, xfBtoA LocalTransform, cach
 	return fromCLocalManifold(m), true
 }
 
-func backendCollideSphereAndTriangle(sA Sphere, triB [3]Vec3) LocalManifold {
-	return fromCLocalManifold(box3dc.CollideSphereAndTriangle(
-		sA.Center.X, sA.Center.Y, sA.Center.Z, sA.Radius,
-		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triB)),
+func backendCollideTriangleAndSphere(triA [3]Vec3, sB Sphere) LocalManifold {
+	return fromCLocalManifold(box3dc.CollideTriangleAndSphere(
+		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triA)),
+		sB.Center.X, sB.Center.Y, sB.Center.Z, sB.Radius,
 	))
 }
 
-func backendCollideCapsuleAndTriangle(cA Capsule, triB [3]Vec3, cache *SimplexCache) LocalManifold {
+func backendCollideTriangleAndCapsule(triA [3]Vec3, cB Capsule, cache *SimplexCache) LocalManifold {
 	var cPtr *box3dc.SimplexCache
 	if cache != nil {
 		cPtr = (*box3dc.SimplexCache)(unsafe.Pointer(cache))
 	}
-	return fromCLocalManifold(box3dc.CollideCapsuleAndTriangle(
-		cA.Center1.X, cA.Center1.Y, cA.Center1.Z, cA.Center2.X, cA.Center2.Y, cA.Center2.Z, cA.Radius,
-		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triB)),
+	return fromCLocalManifold(box3dc.CollideTriangleAndCapsule(
+		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triA)),
+		cB.Center1.X, cB.Center1.Y, cB.Center1.Z, cB.Center2.X, cB.Center2.Y, cB.Center2.Z, cB.Radius,
 		cPtr,
 	))
 }
 
-func backendCollideHullAndTriangle(hullSlotA int32, triB [3]Vec3, triangleFlags int32, cache *SATCache) (LocalManifold, bool) {
+func backendCollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculative bool, cache *SATCache) (LocalManifold, bool) {
 	var cPtr *box3dc.SATCache
 	if cache != nil {
 		cPtr = (*box3dc.SATCache)(unsafe.Pointer(cache))
 	}
-	m, ok := box3dc.CollideHullAndTriangle(
-		hullSlotA,
-		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triB)),
-		triangleFlags,
+	m, ok := box3dc.CollideTriangleAndHull(
+		*(*[3]box3dc.Vec3)(unsafe.Pointer(&triA)),
+		hullSlotB,
+		enableSpeculative,
 		cPtr,
 	)
 	if !ok {

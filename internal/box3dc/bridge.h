@@ -196,8 +196,7 @@ typedef struct box3d_body_def {
 	float angularDamping;
 	float gravityScale;
 	float sleepThreshold;
-	bool lockLinearX, lockLinearY, lockLinearZ;
-	bool lockAngularX, lockAngularY, lockAngularZ;
+	bool fixedRotation;
 	bool enableSleep;
 	bool isAwake;
 	bool isBullet;
@@ -259,7 +258,7 @@ typedef struct box3d_contact_data_result {
 
 void box3d_get_version(int32_t* major, int32_t* minor, int32_t* revision);
 bool box3d_is_double_precision(void);
-int32_t box3d_get_byte_count(void);
+int64_t box3d_get_byte_count(void);
 int32_t box3d_get_world_count(void);
 float box3d_min_box_half_extent(void);
 
@@ -302,7 +301,7 @@ bool box3d_body_get_type(uint64_t packedBodyId, int32_t* outType);
 bool box3d_body_get_transform(uint64_t packedBodyId, box3d_transform* out);
 bool box3d_body_set_transform(uint64_t packedBodyId, box3d_pos_scalar px, box3d_pos_scalar py, box3d_pos_scalar pz, float qx, float qy, float qz, float qw);
 bool box3d_body_set_target_transform(uint64_t packedBodyId, box3d_pos_scalar px, box3d_pos_scalar py, box3d_pos_scalar pz, float qx, float qy, float qz, float qw, float dt, bool wake);
-bool box3d_body_get_world_center_of_mass(uint64_t packedBodyId, box3d_pos_scalar* px, box3d_pos_scalar* py, box3d_pos_scalar* pz);
+bool box3d_body_get_world_center(uint64_t packedBodyId, box3d_pos_scalar* px, box3d_pos_scalar* py, box3d_pos_scalar* pz);
 bool box3d_body_get_linear_velocity(uint64_t packedBodyId, float* vx, float* vy, float* vz);
 bool box3d_body_set_linear_velocity(uint64_t packedBodyId, float vx, float vy, float vz);
 bool box3d_body_get_angular_velocity(uint64_t packedBodyId, float* wx, float* wy, float* wz);

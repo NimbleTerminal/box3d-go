@@ -181,6 +181,16 @@ func backendCreateWheelJoint(packedWorld uint32, def WheelJointDef) (uint64, int
 	})
 }
 
+func backendCreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (uint64, int32) {
+	return box3dc.CreateMotionLockJoint(packedWorld, box3dc.MotionLockJointDef{
+		Base:          toCJointBaseDef(def.Base),
+		LockLinearX:   boolI32(def.LockLinearX),
+		LockLinearY:   boolI32(def.LockLinearY),
+		LockLinearZ:   boolI32(def.LockLinearZ),
+		LockAngularXY: boolI32(def.LockAngularXY),
+	})
+}
+
 func backendDestroyJoint(packedJoint uint64, wakeAttached bool) bool {
 	return box3dc.DestroyJoint(packedJoint, wakeAttached)
 }

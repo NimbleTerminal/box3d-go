@@ -10,7 +10,7 @@
     <a href="./CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg" alt="Code Of Conduct"></a>
 </p>
 
-Idiomatic, zero-dependency Go bindings to Erin Catto's [Box3D](https://github.com/erincatto/box3d) (`v0.1.0`) C17 3D rigid-body physics engine, with an identical Go API across native CGo and `GOOS=js GOARCH=wasm`.
+Idiomatic, zero-dependency Go bindings to Erin Catto's [Box3D](https://github.com/erincatto/box3d) (`0.2.0`-dev (upstream `main` at `804557e`)) C17 3D rigid-body physics engine, with an identical Go API across native CGo and `GOOS=js GOARCH=wasm`.
 
 Box3D's pure-C17 sources are vendored directly inside the module—so `go get` and `go mod vendor` work out of the box with any C17 compiler—while browser and Node.js builds drive a reproducible embedded `wasm32-wasi` reactor (`box3d.wasm`). To bind rigid bodies and Gerstner wave buoyancy directly to [`nt3d`](https://github.com/NimbleTerminal/nt3d) scenes, see [`ntbox3d`](https://github.com/NimbleTerminal/ntbox3d).
 
@@ -44,8 +44,8 @@ See [Getting started](https://nimbleterminal.github.io/box3d-go/docs/guide/getti
 
 ## What's inside
 
-- **Zero external Go dependencies** — The root `nimbleterminal.dev/box3d-go` module imports only the Go standard library. Box3D `v0.1.0` C17 sources live under `internal/box3dc/box3d_vendor` so `go build` and downstream `go mod vendor` carry every header and source file automatically.
-- **Native CGo, WebAssembly & Large-World Double Precision** — Complete upstream Box3D `v0.1.0` API parity across Clang/GCC CGo and `GOOS=js GOARCH=wasm`, in both default `float32` mode and `-tags=box3d_double` (`BOX3D_DOUBLE_PRECISION`, widening `Pos` and `Transform.P` to `float64` up to `10^9 m`). `cmd/box3d-wasm-assets` stages `box3d.wasm`, `box3d_double.wasm` (`--double` / `--all`), and `box3d-shim.js`.
+- **Zero external Go dependencies** — The root `nimbleterminal.dev/box3d-go` module imports only the Go standard library. Box3D `0.2.0`-dev C17 sources live under `internal/box3dc/box3d_vendor` so `go build` and downstream `go mod vendor` carry every header and source file automatically.
+- **Native CGo, WebAssembly & Large-World Double Precision** — The Box3D `v0.1.0` API surface, carried forward to Box3D `0.2.0`-dev together with the new motion-lock joint, works identically across Clang/GCC CGo and `GOOS=js GOARCH=wasm`, in both default `float32` mode and `-tags=box3d_double` (`BOX3D_DOUBLE_PRECISION`, widening `Pos` and `Transform.P` to `float64` up to `10^9 m`). `cmd/box3d-wasm-assets` stages `box3d.wasm`, `box3d_double.wasm` (`--double` / `--all`), and `box3d-shim.js`.
 - **Safe generational handles & boundary validation** — `World`, `Body`, `Shape`, `Joint`, `Contact`, `Hull`, `Mesh`, `HeightField`, `Compound`, `DynamicTree`, `Recording`, and `RecPlayer` are pointer-free comparable value handles with generation counters, refcounted static asset lifetimes, world-lock guards (`ErrWorldLocked`), and `float32` overflow/scale/inertia checks that return typed Go errors instead of hitting C `B3_ASSERT` traps.
 - **3D collision primitives, Compounds & procedural geometry** — `Box`, `Sphere`, `Capsule`, Quickhull convex `Hull`, multi-material BVH `Mesh`, compressed terrain `HeightField`, deduplicated static `Compound` shapes (with portable byte serialization), procedural builders (`NewCylinderHull`, `NewConeHull`, `NewRockHull`, `NewGridMesh`, `NewWaveMesh`, `NewTorusMesh`, `NewWaveHeightField`, etc.), and raw topology snapshots.
 - **All 9 Joint types & mid-step callbacks** — `ParallelJoint`, `DistanceJoint`, `FilterJoint`, `MotorJoint`, `PrismaticJoint`, `RevoluteJoint`, `SphericalJoint`, `WeldJoint`, and `WheelJoint`, post-step `World.JointEvents`, plus mid-step `CustomFilter`, `PreSolve`, `FrictionCallback`, `RestitutionCallback`, and external task scheduler hooks (`EnqueueTask` / `FinishTask`).
@@ -60,7 +60,7 @@ See [Getting started](https://nimbleterminal.github.io/box3d-go/docs/guide/getti
 
 ## Demos & Examples
 
-The **[Box3D Physics Suite](https://nimbleterminal.github.io/box3d-go/)** (`examples/demos/cmd/sandbox`) is a multi-scene [Bubble Tea](https://github.com/charmbracelet/bubbletea) TUI running Box3D `v0.1.0` at 60 Hz on a subpixel Braille canvas—compiled to WebAssembly in the browser with [Booba](https://github.com/NimbleTerminal/booba) or run natively in your terminal (`task demo`). Because it lives in its own `examples/demos/go.mod`, Bubble Tea and Booba are never pulled into `box3d-go` consumers.
+The **[Box3D Physics Suite](https://nimbleterminal.github.io/box3d-go/)** (`examples/demos/cmd/sandbox`) is a multi-scene [Bubble Tea](https://github.com/charmbracelet/bubbletea) TUI running Box3D `0.2.0`-dev at 60 Hz on a subpixel Braille canvas—compiled to WebAssembly in the browser with [Booba](https://github.com/NimbleTerminal/booba) or run natively in your terminal (`task demo`). Because it lives in its own `examples/demos/go.mod`, Bubble Tea and Booba are never pulled into `box3d-go` consumers.
 
 | Browser / Terminal | Command / Key | What it showcases |
 | :--- | :--- | :--- |
@@ -94,7 +94,7 @@ The guide's Markdown source lives in [`docs/hugo/content/guide/`](./docs/hugo/co
 
 ## Open Collaboration
 
-Run `task ci` before submitting changes. [`NOTES.md`](./NOTES.md) documents Box3D `v0.1.0` header invariants and C/WASM bridge design, and [Architecture, determinism & testing](./docs/hugo/content/guide/architecture-and-testing.md) covers float32 inertia validation, golden-trace cross-compiler checks, and fuzzing.
+Run `task ci` before submitting changes. [`NOTES.md`](./NOTES.md) documents Box3D header invariants and C/WASM bridge design, and [Architecture, determinism & testing](./docs/hugo/content/guide/architecture-and-testing.md) covers float32 inertia validation, golden-trace cross-compiler checks, and fuzzing.
 
 Contributions and feedback are welcome. Please adhere to our [Code of Conduct](./CODE_OF_CONDUCT.md).
 

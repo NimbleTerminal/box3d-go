@@ -26,6 +26,10 @@ enum {
 	BOX3D_JOP_BOOL_WHEEL_SPIN_MOTOR       = 52,
 	BOX3D_JOP_BOOL_WHEEL_STEERING         = 53,
 	BOX3D_JOP_BOOL_WHEEL_STEERING_LIMIT   = 54,
+	BOX3D_JOP_BOOL_MLOCK_LINEAR_X         = 60,
+	BOX3D_JOP_BOOL_MLOCK_LINEAR_Y         = 61,
+	BOX3D_JOP_BOOL_MLOCK_LINEAR_Z         = 62,
+	BOX3D_JOP_BOOL_MLOCK_ANGULAR_XY       = 63,
 
 	// F32 ops
 	BOX3D_JOP_F32_LINEAR_SEPARATION       = 1,
@@ -268,6 +272,16 @@ typedef struct box3d_wheel_joint_def {
 
 _Static_assert(sizeof(box3d_wheel_joint_def) == 168, "box3d_wheel_joint_def size mismatch");
 
+typedef struct box3d_motion_lock_joint_def {
+	box3d_joint_base_def base;
+	int32_t lockLinearX;
+	int32_t lockLinearY;
+	int32_t lockLinearZ;
+	int32_t lockAngularXY;
+} box3d_motion_lock_joint_def;
+
+_Static_assert(sizeof(box3d_motion_lock_joint_def) == 112, "box3d_motion_lock_joint_def size mismatch");
+
 // Joint creation (status == BOX3D_STATUS_OK on success)
 int32_t box3d_create_parallel_joint(uint32_t packedWorldId, const box3d_parallel_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_distance_joint(uint32_t packedWorldId, const box3d_distance_joint_def* def, uint64_t* outPackedJointId);
@@ -278,6 +292,7 @@ int32_t box3d_create_revolute_joint(uint32_t packedWorldId, const box3d_revolute
 int32_t box3d_create_spherical_joint(uint32_t packedWorldId, const box3d_spherical_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_weld_joint(uint32_t packedWorldId, const box3d_weld_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_wheel_joint(uint32_t packedWorldId, const box3d_wheel_joint_def* def, uint64_t* outPackedJointId);
+int32_t box3d_create_motion_lock_joint(uint32_t packedWorldId, const box3d_motion_lock_joint_def* def, uint64_t* outPackedJointId);
 
 // Common Joint operations
 bool box3d_destroy_joint(uint64_t packedJointId, bool wakeAttached);

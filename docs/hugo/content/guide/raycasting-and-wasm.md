@@ -55,7 +55,7 @@ go run nimbleterminal.dev/box3d-go/cmd/box3d-wasm-assets@latest dist/web/
 
 This writes two files into `dist/web/box3d/`:
 
-- `dist/web/box3d/box3d.wasm` — deterministic Box3D `v0.1.0` C17 WASI reactor
+- `dist/web/box3d/box3d.wasm` — deterministic Box3D `0.2.0`-dev C17 WASI reactor
 - `dist/web/box3d/box3d-shim.js` — zero-dependency ES module loader that instantiates `box3d.wasm`, calls `_initialize()`, and exposes `globalThis.__box3d`
 
 ### 2. Initialize `box3d.wasm` before running Go WASM

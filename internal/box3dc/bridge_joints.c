@@ -147,11 +147,6 @@ int32_t box3d_create_prismatic_joint(uint32_t packedWorldId, const box3d_prismat
 	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
 	if (st != BOX3D_STATUS_OK) return st;
 
-	// Upstream prismatic_joint.c:310 asserts bodyB->setIndex == b3_awakeSet whenever the joint is awake.
-	if (b3Body_GetType(d.base.bodyIdA) != b3_staticBody && b3Body_GetType(d.base.bodyIdB) == b3_staticBody) {
-		return BOX3D_STATUS_INVALID_CONFIG;
-	}
-
 	d.enableSpring = (def->enableSpring != 0);
 	d.hertz = def->hertz;
 	d.dampingRatio = def->dampingRatio;
@@ -226,11 +221,6 @@ int32_t box3d_create_weld_joint(uint32_t packedWorldId, const box3d_weld_joint_d
 	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
 	if (st != BOX3D_STATUS_OK) return st;
 
-	// Upstream weld_joint.c:94 asserts bodyB->setIndex == b3_awakeSet whenever the joint is awake.
-	if (b3Body_GetType(d.base.bodyIdA) != b3_staticBody && b3Body_GetType(d.base.bodyIdB) == b3_staticBody) {
-		return BOX3D_STATUS_INVALID_CONFIG;
-	}
-
 	d.linearHertz = def->linearHertz;
 	d.angularHertz = def->angularHertz;
 	d.linearDampingRatio = def->linearDampingRatio;
@@ -268,6 +258,24 @@ int32_t box3d_create_wheel_joint(uint32_t packedWorldId, const box3d_wheel_joint
 	d.upperSteeringLimit = def->upperSteeringLimit;
 
 	b3JointId jid = b3CreateWheelJoint(wid, &d);
+	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
+	*outPackedJointId = b3StoreJointId(jid);
+	return BOX3D_STATUS_OK;
+}
+
+int32_t box3d_create_motion_lock_joint(uint32_t packedWorldId, const box3d_motion_lock_joint_def* def, uint64_t* outPackedJointId) {
+	if (def == NULL || outPackedJointId == NULL) return BOX3D_STATUS_INVALID_CONFIG;
+	b3MotionLockJointDef d = b3DefaultMotionLockJointDef();
+	b3WorldId wid;
+	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
+	if (st != BOX3D_STATUS_OK) return st;
+
+	d.lockLinearX = (def->lockLinearX != 0);
+	d.lockLinearY = (def->lockLinearY != 0);
+	d.lockLinearZ = (def->lockLinearZ != 0);
+	d.lockAngularXY = (def->lockAngularXY != 0);
+
+	b3JointId jid = b3CreateMotionLockJoint(wid, &d);
 	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
 	*outPackedJointId = b3StoreJointId(jid);
 	return BOX3D_STATUS_OK;
@@ -372,6 +380,10 @@ int32_t box3d_joint_get_bool(uint64_t packedJointId, int32_t expectedType, int32
 	case BOX3D_JOP_BOOL_WHEEL_SPIN_MOTOR:       *out = b3WheelJoint_IsSpinMotorEnabled(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_WHEEL_STEERING:         *out = b3WheelJoint_IsSteeringEnabled(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_WHEEL_STEERING_LIMIT:   *out = b3WheelJoint_IsSteeringLimitEnabled(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_X:         *out = b3MotionLockJoint_IsLinearLockEnabled(jid, 0); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_Y:         *out = b3MotionLockJoint_IsLinearLockEnabled(jid, 1); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_Z:         *out = b3MotionLockJoint_IsLinearLockEnabled(jid, 2); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_ANGULAR_XY:       *out = b3MotionLockJoint_IsAngularLockEnabled(jid); return BOX3D_STATUS_OK;
 	default: return BOX3D_STATUS_INVALID_CONFIG;
 	}
 }
@@ -401,6 +413,10 @@ int32_t box3d_joint_set_bool(uint64_t packedJointId, int32_t expectedType, int32
 	case BOX3D_JOP_BOOL_WHEEL_SPIN_MOTOR:       b3WheelJoint_EnableSpinMotor(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_WHEEL_STEERING:         b3WheelJoint_EnableSteering(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_WHEEL_STEERING_LIMIT:   b3WheelJoint_EnableSteeringLimit(jid, val); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_X:         b3MotionLockJoint_EnableLinearLock(jid, 0, val); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_Y:         b3MotionLockJoint_EnableLinearLock(jid, 1, val); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_LINEAR_Z:         b3MotionLockJoint_EnableLinearLock(jid, 2, val); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_MLOCK_ANGULAR_XY:       b3MotionLockJoint_EnableAngularLock(jid, val); return BOX3D_STATUS_OK;
 	default: return BOX3D_STATUS_INVALID_CONFIG;
 	}
 }
@@ -413,7 +429,7 @@ int32_t box3d_joint_get_f32(uint64_t packedJointId, int32_t expectedType, int32_
 	switch (op) {
 	case BOX3D_JOP_F32_LINEAR_SEPARATION:  *out = b3Joint_GetLinearSeparation(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_ANGULAR_SEPARATION:
-		// Upstream joint.c:1415 unconditionally executes B3_ASSERT(false) for b3_wheelJoint!
+		// Upstream b3Joint_GetAngularSeparation still executes B3_ASSERT(false) for b3_wheelJoint (804557e).
 		if (b3Joint_GetType(jid) == b3_wheelJoint) {
 			return BOX3D_STATUS_TYPE_MISMATCH;
 		}

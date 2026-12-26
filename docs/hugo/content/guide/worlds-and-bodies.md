@@ -65,7 +65,7 @@ Forces and torques accumulate over the next `World.Step` and are cleared at the 
 - `Body.ApplyLinearImpulse(impulse, worldPoint, wake)` / `Body.ApplyLinearImpulseToCenter(impulse, wake)` (N·s)
 - `Body.ApplyAngularImpulse(impulse, wake)` (N·m·s)
 
-Off-center forces and impulses generate torque relative to `Body.WorldCenterOfMass()`—which shifts automatically whenever shapes are attached with non-zero local offsets.
+Off-center forces and impulses generate torque relative to `Body.WorldCenter()`—which shifts automatically whenever shapes are attached with non-zero local offsets.
 
 ## Deferred mass updates & `float32` inertia validation
 

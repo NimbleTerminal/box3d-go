@@ -531,7 +531,7 @@ func (m *model) initOffRoadRover() error {
 	}
 	m.archCompound = loadedComp
 	m.compoundWireCache = buildCompoundWireCache(loadedComp)
-	if _, err := chamber.CreateCompoundShape(box3d.DefaultShapeDef(), loadedComp); err != nil {
+	if _, err := chamber.CreateBakedCompoundShape(box3d.DefaultShapeDef(), loadedComp); err != nil {
 		return err
 	}
 
@@ -603,7 +603,8 @@ func (m *model) initOffRoadRover() error {
 		wjd.LowerSuspensionLimit = -0.45
 		wjd.UpperSuspensionLimit = 0.42
 		wjd.EnableSpinMotor = true
-		wjd.MaxSpinTorque = 360.0
+		// Box3D v0.1.0 warm-started the spin impulse twice, doubling the effective drive torque; 720 keeps the same drive.
+		wjd.MaxSpinTorque = 720.0
 		wjd.SpinSpeed = 13.5 * m.roverThrottle
 		wj, err := w.CreateWheelJoint(wjd)
 		if err != nil {

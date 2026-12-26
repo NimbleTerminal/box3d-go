@@ -83,16 +83,6 @@ float box3d_wasm_get_length_units_per_meter(void) {
 	return box3d_get_length_units_per_meter();
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_set_stall_threshold")
-void box3d_wasm_set_stall_threshold(float seconds) {
-	box3d_set_stall_threshold(seconds);
-}
-
-BOX3D_WASM_EXPORT("box3d_wasm_get_stall_threshold")
-float box3d_wasm_get_stall_threshold(void) {
-	return box3d_get_stall_threshold();
-}
-
 BOX3D_WASM_EXPORT("box3d_wasm_get_world_count")
 int32_t box3d_wasm_get_world_count(void) {
 	return box3d_get_world_count();
@@ -316,29 +306,9 @@ int32_t box3d_wasm_world_explode(uint32_t packedWorldId) {
 	return box3d_world_explode(packedWorldId, maskBits, px, py, pz, radius, falloff, impulsePerArea) ? 1 : 0;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_world_rebuild_static_tree")
-int32_t box3d_wasm_world_rebuild_static_tree(uint32_t packedWorldId) {
-	return box3d_world_rebuild_static_tree(packedWorldId) ? 1 : 0;
-}
-
 BOX3D_WASM_EXPORT("box3d_wasm_world_dump_memory_stats")
 int32_t box3d_wasm_world_dump_memory_stats(uint32_t packedWorldId) {
 	return box3d_world_dump_memory_stats(packedWorldId) ? 1 : 0;
-}
-
-BOX3D_WASM_EXPORT("box3d_wasm_world_dump_shape_bounds")
-int32_t box3d_wasm_world_dump_shape_bounds(uint32_t packedWorldId, int32_t bodyType) {
-	return box3d_world_dump_shape_bounds(packedWorldId, bodyType) ? 1 : 0;
-}
-
-BOX3D_WASM_EXPORT("box3d_wasm_world_dump_awake")
-int32_t box3d_wasm_world_dump_awake(uint32_t packedWorldId) {
-	return box3d_world_dump_awake(packedWorldId) ? 1 : 0;
-}
-
-BOX3D_WASM_EXPORT("box3d_wasm_world_dump")
-int32_t box3d_wasm_world_dump(uint32_t packedWorldId) {
-	return box3d_world_dump(packedWorldId) ? 1 : 0;
 }
 
 // Body extensions
@@ -436,10 +406,10 @@ int32_t box3d_wasm_body_get_world_inverse_rotational_inertia(uint32_t hi, uint32
 	return 1;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_body_get_local_center_of_mass")
-int32_t box3d_wasm_body_get_local_center_of_mass(uint32_t hi, uint32_t lo) {
+BOX3D_WASM_EXPORT("box3d_wasm_body_get_local_center")
+int32_t box3d_wasm_body_get_local_center(uint32_t hi, uint32_t lo) {
 	box3d_vec3 out;
-	if (!box3d_body_get_local_center_of_mass(wbs_pack_u64(hi, lo), &out)) return 0;
+	if (!box3d_body_get_local_center(wbs_pack_u64(hi, lo), &out)) return 0;
 	memcpy(box3d_wasm_scratch_raw(), &out, sizeof(out));
 	return 1;
 }
@@ -540,16 +510,16 @@ int32_t box3d_wasm_body_enable(uint32_t hi, uint32_t lo) {
 	return box3d_body_enable(wbs_pack_u64(hi, lo)) ? 1 : 0;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_body_get_motion_locks")
-int32_t box3d_wasm_body_get_motion_locks(uint32_t hi, uint32_t lo) {
-	uint8_t mask = 0;
-	if (!box3d_body_get_motion_locks(wbs_pack_u64(hi, lo), &mask)) return -1;
-	return (int32_t)mask;
+BOX3D_WASM_EXPORT("box3d_wasm_body_is_fixed_rotation")
+int32_t box3d_wasm_body_is_fixed_rotation(uint32_t hi, uint32_t lo) {
+	bool out = false;
+	if (!box3d_body_is_fixed_rotation(wbs_pack_u64(hi, lo), &out)) return -1;
+	return out ? 1 : 0;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_body_set_motion_locks")
-int32_t box3d_wasm_body_set_motion_locks(uint32_t hi, uint32_t lo, int32_t mask6) {
-	return box3d_body_set_motion_locks(wbs_pack_u64(hi, lo), (uint8_t)mask6);
+BOX3D_WASM_EXPORT("box3d_wasm_body_set_fixed_rotation")
+int32_t box3d_wasm_body_set_fixed_rotation(uint32_t hi, uint32_t lo, int32_t flag) {
+	return box3d_body_set_fixed_rotation(wbs_pack_u64(hi, lo), flag != 0);
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_body_is_bullet")
@@ -794,8 +764,8 @@ int32_t box3d_wasm_shape_get_closest_point(uint32_t hi, uint32_t lo, float tx, f
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_apply_wind")
-int32_t box3d_wasm_shape_apply_wind(uint32_t hi, uint32_t lo, float wx, float wy, float wz, float drag, float lift, float maxSpeed, int32_t wake) {
-	return box3d_shape_apply_wind(wbs_pack_u64(hi, lo), wx, wy, wz, drag, lift, maxSpeed, wake != 0) ? 1 : 0;
+int32_t box3d_wasm_shape_apply_wind(uint32_t hi, uint32_t lo, float wx, float wy, float wz, float drag, float lift, int32_t wake) {
+	return box3d_shape_apply_wind(wbs_pack_u64(hi, lo), wx, wy, wz, drag, lift, wake != 0) ? 1 : 0;
 }
 
 #endif

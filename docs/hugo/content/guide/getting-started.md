@@ -13,7 +13,7 @@ weight: 10
 go get nimbleterminal.dev/box3d-go@latest
 ```
 
-- **Native builds (`cgo && !js`)** compile the vendored pure-C17 Box3D `v0.1.0` sources automatically via `go build` using your system C17 compiler (Clang, GCC, or MinGW). No external C libraries, `pkg-config`, or `cmake` steps are required.
+- **Native builds (`cgo && !js`)** compile the vendored pure-C17 Box3D `0.2.0`-dev sources automatically via `go build` using your system C17 compiler (Clang, GCC, or MinGW). No external C libraries, `pkg-config`, or `cmake` steps are required.
 - **WebAssembly builds (`GOOS=js GOARCH=wasm`)** compile with `CGO_ENABLED=0` and talk to an embedded `wasm32-wasi` Box3D reactor (`box3d.wasm`). See [Raycasting & WebAssembly](../raycasting-and-wasm/) for browser setup.
 
 ## Units and coordinate conventions

@@ -4,6 +4,26 @@ This document records verified facts from Box3D `v0.1.0` (`erincatto/box3d` comm
 
 ---
 
+## Status: re-vendored to upstream `main` at `804557e`
+
+The vendored Box3D is now `erincatto/box3d` commit `804557eb957ae77454c33f09b34a23bd4ffb0708` (2026-12-15, untagged, `b3GetVersion()` reports `0.2.0`). Part 1 below was verified against `v0.1.0`. Its line-number citations still point at `v0.1.0` sources, and facts not listed here have **not** been re-verified against the new commit.
+
+Differences from Part 1 that the port had to account for:
+
+- **Motion locks (§3 body defs):** `b3MotionLocks`, `b3BodyDef.motionLocks`, and `b3Body_Get/SetMotionLocks` are gone. `b3BodyDef.fixedRotation` with `b3Body_SetFixedRotation` / `b3Body_IsFixedRotation` locks all rotation, and the new motion-lock joint (`b3MotionLockJointDef`, `b3CreateMotionLockJoint`) locks linear X/Y/Z and angular XY in the joint frame on body A.
+- **Renamed functions:** `b3Body_GetWorldCenterOfMass` → `b3Body_GetWorldCenter`, `b3Body_GetLocalCenterOfMass` → `b3Body_GetLocalCenter`, `b3CreateCompoundShape` → `b3CreateBakedCompoundShape`, `b3RecPlayer_Create` / `b3RecPlayer_Destroy` → `b3CreatePlayer` / `b3DestroyPlayer`, `b3DynamicTree_ValidateNoEnlarged` → `b3DynamicTree_ValidateNoMoved`, and `b3Collide{Sphere,Capsule,Hull}AndTriangle` → `b3CollideTriangleAnd{Sphere,Capsule,Hull}` with the triangle as shape A.
+- **Removed functions:** `b3SetStallThreshold` / `b3GetStallThreshold`, `b3World_RebuildStaticTree`, `b3World_Dump`, `b3World_DumpAwake`, and `b3ConvertCompoundToBytes` / `b3ConvertBytesToCompound`. `b3World_DumpShapeBounds` is still declared in `box3d.h` but has no definition in `src/`, so it cannot be linked.
+- **Changed signatures:** `b3Shape_ApplyWind` lost its `maxSpeed` parameter, `b3GetByteCount` returns `int64_t`, `b3AllocFcn` takes `size_t size`, `b3FreeFcn` takes `(void* mem, size_t size)`, and `b3EnqueueTaskCallback`'s last parameter is a `b3TaskType` instead of a task-name string (§4).
+- **Debug draw (§5):** `DrawShapeFcn` returns `void`, `drawFrictionForces` is gone, `drawAnchorA` is a `bool`, `drawSleep` is new, and the default `forceScale` is `0.001f`.
+- **Structs:** `b3Counters` starts with an `int64_t byteCount` and gained `enqueueCount` (208 bytes); `b3Profile.applyRestitution` is now `restitution`; `b3TreeNode` / `b3DynamicTree` use a split node/proxy layout; `b3CompoundData` no longer embeds a `b3DynamicTree`; hull, mesh, height-field, and compound blobs have new version magics and 64-bit hashes.
+- **Limits:** `B3_MAX_HULL_VERTICES` / `FACES` / `EDGES` are 128 and `B3_MAX_SHAPE_CAST_POINTS` follows the vertex limit (128, was 64). `B3_BODY_NAME_LENGTH` is gone because names live in a per-world name cache.
+- **Formats:** recordings are version 9.11 (was 2.2). Recordings, dynamic-tree snapshots, and compound bytes written by `v0.1.0` are rejected.
+- **Wheel joint:** `v0.1.0` warm-started the spin impulse twice when steering was disabled, which doubled the effective spin-motor torque; upstream now applies it once.
+- **Source layout:** `src/` has 56 `.c` files (was 49): `motion_lock_joint.c`, `mover_joint.c`, `name_cache.c`, `pogo_joint.c`, `tire_joint.c`, `wide4.c`, and `wide8.c` are new, and `recording_replay.c` is now `replay.c`.
+- **Not bound yet:** mover, pogo, and tire joints, `b3Shape_ApplyBuoyancy`, the `_Static` query variants, `b3World_BeginStep` / `b3World_ContinueStep`, hit-event velocities, and the other functions added since `v0.1.0`.
+
+---
+
 ## Part 1 — Verified Facts from Box3D `v0.1.0`
 
 ### 1. Precision and Large-World (`BOX3D_DOUBLE_PRECISION`) Types
@@ -208,12 +228,12 @@ Source: `include/box3d/types.h:42-48,200-209,2922-3033`, `include/box3d/box3d.h:
 
 1. **Vendored C17 copy packaged inside `internal/box3dc/box3d_vendor` with `//go:embed` tracking:**
    - Go module zip downloads (`go get nimbleterminal.dev/box3d-go`) strip git submodules, and `go mod vendor` in downstream consumer modules omits directories that are not part of an imported Go package.
-   - Placing Box3D `v0.1.0` (`include/`, `src/`, `LICENSE`, `README.md`, `CMakeLists.txt`, ~2.1 MB, zero C++) inside `internal/box3dc/box3d_vendor` and matching it with `//go:embed box3d_vendor` on an unreferenced `embed.FS` guarantees:
+   - Placing Box3D (`include/`, `src/`, `LICENSE`, `README.md`, `CMakeLists.txt`, ~2.6 MB, zero C++) inside `internal/box3dc/box3d_vendor` and matching it with `//go:embed box3d_vendor` on an unreferenced `embed.FS` guarantees:
      1. Downstream `go mod vendor` + `go build -mod=vendor` carries all C headers, `.c` sources, and `.inl` files automatically.
      2. Editing any vendored `.c`, `.h`, or `.inl` file invalidates `cmd/go`'s package build action ID and forces CGo to recompile.
      3. The Go linker dead-code eliminates the unreferenced `embed.FS`, adding zero bytes to compiled binaries.
 2. **Isolated C17 compilation in `internal/box3dc` with cross-compiler FP contraction disabled:**
-   Each of Box3D's 49 `.c` files is compiled in its own wrapper translation unit (`internal/box3dc/tu_*.c`) so CGo compiles them in parallel with zero static-symbol or macro collisions, while keeping the root `box3d` package completely free of `import "C"` types (shared across `//go:build cgo && !js` and `//go:build js && wasm`). Because Go's `#cgo CFLAGS` allowlist rejects `-ffp-contract=off` without `CGO_CFLAGS_ALLOW` — and GCC ignores `#pragma STDC FP_CONTRACT OFF` — each wrapper TU uses `#pragma GCC optimize ("fp-contract=off")` on GCC and `#pragma STDC FP_CONTRACT OFF` on Clang, producing zero FMA (`fmadd`/`fmsub`/`fmla`) instructions and bit-identical simulation traces across Clang, GCC, and WebAssembly.
+   Each of Box3D's 56 `.c` files is compiled in its own wrapper translation unit (`internal/box3dc/tu_*.c`) so CGo compiles them in parallel with zero static-symbol or macro collisions, while keeping the root `box3d` package completely free of `import "C"` types (shared across `//go:build cgo && !js` and `//go:build js && wasm`). Because Go's `#cgo CFLAGS` allowlist rejects `-ffp-contract=off` without `CGO_CFLAGS_ALLOW` — and GCC ignores `#pragma STDC FP_CONTRACT OFF` — each wrapper TU uses `#pragma GCC optimize ("fp-contract=off")` on GCC and `#pragma STDC FP_CONTRACT OFF` on Clang, producing zero FMA (`fmadd`/`fmsub`/`fmla`) instructions and bit-identical simulation traces across Clang, GCC, and WebAssembly.
 3. **Hardened ID validation (`inUse` + `worldGen`), refcounted static collision assets, deferred-mass inertia guard, and `MinBoxHalfExtent` check:**
    - A Go-side `[128]atomic.Uint32` live-world registry closes the v0.1.0 slot-0 `b3World_IsValid` false-positive noted in Part 1 §2.
    - Go `Body` and `Shape` value handles carry `worldGen uint16` alongside `(index1, world0, generation)` (still pure 12-byte comparable value types with no pointers) so handles from a destroyed world remain invalid even after a new world reuses the same `world0` slot.
@@ -227,7 +247,7 @@ Source: `include/box3d/types.h:42-48,200-209,2922-3033`, `include/box3d/box3d.h:
 ### WebAssembly (`GOOS=js GOARCH=wasm`) Architecture
 
 1. **Standalone `wasm32-wasi` Box3D Reactor (`scripts/build_wasm_shim.sh`):**
-   - `zig cc -target wasm32-wasi -mexec-model=reactor -O2 -Wl,--strip-all -DBOX3D_DISABLE_SIMD -ffp-contract=off` compiles `internal/box3dc/bridge.c`, `internal/box3dc/wasm_abi.c`, and all 49 vendored Box3D `.c` files into a ~488 KB `box3d.wasm` reactor requiring only 4 WASI preview1 imports (`fd_close`, `fd_fdstat_get`, `fd_seek`, `fd_write`) and no `SharedArrayBuffer` / COOP / COEP headers (`workerCount = 1` hits `src/timer.c`'s built-in single-threaded fallback).
+   - `zig cc -target wasm32-wasi -mexec-model=reactor -O2 -Wl,--strip-all -DBOX3D_DISABLE_SIMD -ffp-contract=off` compiles `internal/box3dc/bridge.c`, `internal/box3dc/wasm_abi.c`, and all 56 vendored Box3D `.c` files into a ~1.2 MB `box3d.wasm` reactor requiring only 4 WASI preview1 imports (`fd_close`, `fd_fdstat_get`, `fd_seek`, `fd_write`) and no `SharedArrayBuffer` / COOP / COEP headers (`workerCount = 1` hits `src/timer.c`'s built-in single-threaded fallback).
    - `cmd/box3d-wasm-assets` embeds `box3d.wasm` and its ES module loader (`box3d-shim.js`, which exposes `loadBox3DWasm` / `instantiateBox3DWasm` and sets `globalThis.__box3d`) with zero external Go dependencies.
 2. **Zero-BigInt Go `syscall/js` Backend (`backend_js.go`):**
    - `internal/box3dc/wasm_abi.c` exposes `i32`/`f32`-only WASM exports backed by an aligned 256-byte static scratch buffer for struct definitions and multi-value outputs, avoiding `syscall/js` `uint64` / `BigInt` conversions completely.

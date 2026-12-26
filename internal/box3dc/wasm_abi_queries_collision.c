@@ -409,8 +409,8 @@ int32_t box3d_wasm_tree_get_info(int32_t slot) {
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_tree_validate")
-int32_t box3d_wasm_tree_validate(int32_t slot, int32_t requireNoEnlarged) {
-	return box3d_tree_validate(slot, requireNoEnlarged != 0) ? 1 : 0;
+int32_t box3d_wasm_tree_validate(int32_t slot, int32_t requireNoMoved) {
+	return box3d_tree_validate(slot, requireNoMoved != 0) ? 1 : 0;
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_tree_read_bytes")
@@ -746,7 +746,9 @@ void box3d_wasm_time_of_impact(int32_t countA, float radiusA, int32_t countB, fl
 //   xfBtoA at [0..28] (or triB[3] 36B at [0..36] for triangle collisions)
 //   optional cache at [36..52] (SimplexCache 16B or SATCache 8B)
 // Output:
-//   updated cache at [0..16], box3d_local_manifold at [16..1608] (56B header + pointCount*24B)!
+//   updated cache at [0..16], box3d_local_manifold at [16..2104] (40B header + pointCount*32B)!
+
+#define QC_MANIFOLD_BYTES(m) (40 + (size_t)(m).pointCount * 32)
 
 BOX3D_WASM_EXPORT("box3d_wasm_collide_spheres")
 void box3d_wasm_collide_spheres(float ax, float ay, float az, float ar, float bx, float by, float bz, float br) {
@@ -754,7 +756,7 @@ void box3d_wasm_collide_spheres(float ax, float ay, float az, float ar, float bx
 	memcpy(&xf, g_wasm_qc_buf, 28);
 	box3d_local_manifold out;
 	box3d_collide_spheres(ax, ay, az, ar, bx, by, bz, br, &xf, &out);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_collide_capsule_and_sphere")
@@ -763,7 +765,7 @@ void box3d_wasm_collide_capsule_and_sphere(float a1x, float a1y, float a1z, floa
 	memcpy(&xf, g_wasm_qc_buf, 28);
 	box3d_local_manifold out;
 	box3d_collide_capsule_and_sphere(a1x, a1y, a1z, a2x, a2y, a2z, ar, bx, by, bz, br, &xf, &out);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_collide_hull_and_sphere")
@@ -775,7 +777,7 @@ int32_t box3d_wasm_collide_hull_and_sphere(int32_t hullSlotA, float bx, float by
 	box3d_local_manifold out;
 	if (!box3d_collide_hull_and_sphere(hullSlotA, bx, by, bz, br, &xf, &cache, &out)) return 0;
 	memcpy(g_wasm_qc_buf + 0, &cache, 16);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 	return 1;
 }
 
@@ -785,7 +787,7 @@ void box3d_wasm_collide_capsules(float a1x, float a1y, float a1z, float a2x, flo
 	memcpy(&xf, g_wasm_qc_buf, 28);
 	box3d_local_manifold out;
 	box3d_collide_capsules(a1x, a1y, a1z, a2x, a2y, a2z, ar, b1x, b1y, b1z, b2x, b2y, b2z, br, &xf, &out);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_collide_hull_and_capsule")
@@ -797,7 +799,7 @@ int32_t box3d_wasm_collide_hull_and_capsule(int32_t hullSlotA, float b1x, float 
 	box3d_local_manifold out;
 	if (!box3d_collide_hull_and_capsule(hullSlotA, b1x, b1y, b1z, b2x, b2y, b2z, br, &xf, &cache, &out)) return 0;
 	memcpy(g_wasm_qc_buf + 0, &cache, 16);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 	return 1;
 }
 
@@ -810,41 +812,41 @@ int32_t box3d_wasm_collide_hulls(int32_t hullSlotA, int32_t hullSlotB) {
 	box3d_local_manifold out;
 	if (!box3d_collide_hulls(hullSlotA, hullSlotB, &xf, &cache, &out)) return 0;
 	memcpy(g_wasm_qc_buf + 0, &cache, 8);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 	return 1;
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_collide_sphere_and_triangle")
-void box3d_wasm_collide_sphere_and_triangle(float ax, float ay, float az, float ar) {
+BOX3D_WASM_EXPORT("box3d_wasm_collide_triangle_and_sphere")
+void box3d_wasm_collide_triangle_and_sphere(float bx, float by, float bz, float br) {
 	box3d_vec3 tri[3];
 	memcpy(tri, g_wasm_qc_buf, 36);
 	box3d_local_manifold out;
-	box3d_collide_sphere_and_triangle(ax, ay, az, ar, tri, &out);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	box3d_collide_triangle_and_sphere(tri, bx, by, bz, br, &out);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_collide_capsule_and_triangle")
-void box3d_wasm_collide_capsule_and_triangle(float a1x, float a1y, float a1z, float a2x, float a2y, float a2z, float ar) {
+BOX3D_WASM_EXPORT("box3d_wasm_collide_triangle_and_capsule")
+void box3d_wasm_collide_triangle_and_capsule(float b1x, float b1y, float b1z, float b2x, float b2y, float b2z, float br) {
 	box3d_vec3 tri[3];
 	box3d_simplex_cache cache;
 	memcpy(tri, g_wasm_qc_buf, 36);
 	memcpy(&cache, g_wasm_qc_buf + 36, 16);
 	box3d_local_manifold out;
-	box3d_collide_capsule_and_triangle(a1x, a1y, a1z, a2x, a2y, a2z, ar, tri, &cache, &out);
+	box3d_collide_triangle_and_capsule(tri, b1x, b1y, b1z, b2x, b2y, b2z, br, &cache, &out);
 	memcpy(g_wasm_qc_buf + 0, &cache, 16);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 }
 
-BOX3D_WASM_EXPORT("box3d_wasm_collide_hull_and_triangle")
-int32_t box3d_wasm_collide_hull_and_triangle(int32_t hullSlotA, int32_t triangleFlags) {
+BOX3D_WASM_EXPORT("box3d_wasm_collide_triangle_and_hull")
+int32_t box3d_wasm_collide_triangle_and_hull(int32_t hullSlotB, int32_t enableSpeculative) {
 	box3d_vec3 tri[3];
 	box3d_sat_cache cache;
 	memcpy(tri, g_wasm_qc_buf, 36);
 	memcpy(&cache, g_wasm_qc_buf + 36, 8);
 	box3d_local_manifold out;
-	if (!box3d_collide_hull_and_triangle(hullSlotA, tri, triangleFlags, &cache, &out)) return 0;
+	if (!box3d_collide_triangle_and_hull(tri, hullSlotB, enableSpeculative != 0, &cache, &out)) return 0;
 	memcpy(g_wasm_qc_buf + 0, &cache, 8);
-	memcpy(g_wasm_qc_buf + 16, &out, 56 + (size_t)out.pointCount * 24);
+	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 	return 1;
 }
 

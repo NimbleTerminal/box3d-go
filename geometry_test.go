@@ -16,9 +16,8 @@ func TestCapsuleShapePhysicsAndShortSegmentFallback(t *testing.T) {
 	bdef := box3d.DefaultBodyDef()
 	bdef.Type = box3d.DynamicBody
 	bdef.Position = box3d.Pos{Z: 2.0}
-	// Lock X/Y rotation so upright capsule lands vertically at Z = 0.75 m without tipping.
-	bdef.MotionLocks.AngularX = true
-	bdef.MotionLocks.AngularY = true
+	// Fix rotation so upright capsule lands vertically at Z = 0.75 m without tipping.
+	bdef.FixedRotation = true
 	body, err := w.CreateBody(bdef)
 	if err != nil {
 		t.Fatalf("CreateBody: %v", err)
@@ -99,7 +98,7 @@ func TestConvexHullCreationTransformedHullAndDensePointCloud(t *testing.T) {
 	}
 
 	// 2. Dense 256-point sphere cloud with maxVertices == 0 simplifies cleanly
-	// to <= DefaultMaxHullVertices (40) without hitting Box3D's 254 half-edge cap.
+	// to <= DefaultMaxHullVertices (40) without hitting Box3D's 128 face / 256 half-edge caps.
 	var spherePts []box3d.Vec3
 	for ring := 1; ring < 16; ring++ {
 		phi := math.Pi * float64(ring) / 16.0
@@ -147,9 +146,8 @@ func TestConvexHullCreationTransformedHullAndDensePointCloud(t *testing.T) {
 	}
 
 	bdef.Position = box3d.Pos{X: 2, Z: 3}
-	// Lock X/Y tilt so the tall prolate ellipsoid (Z semi-axis ~1.0 m) stays upright instead of tipping onto its side.
-	bdef.MotionLocks.AngularX = true
-	bdef.MotionLocks.AngularY = true
+	// Fix rotation so the tall prolate ellipsoid (Z semi-axis ~1.0 m) stays upright instead of tipping onto its side.
+	bdef.FixedRotation = true
 	b2, err := w.CreateBody(bdef)
 	if err != nil {
 		t.Fatalf("CreateBody(b2): %v", err)
