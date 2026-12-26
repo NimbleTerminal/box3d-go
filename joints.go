@@ -6,27 +6,25 @@ import "math"
 type JointType int32
 
 const (
-	ParallelJoint  JointType = 0
-	DistanceJoint  JointType = 1
-	FilterJoint    JointType = 2
-	MotorJoint     JointType = 3
-	PrismaticJoint JointType = 4
-	RevoluteJoint  JointType = 5
-	SphericalJoint JointType = 6
-	WeldJoint      JointType = 7
-	WheelJoint     JointType = 8
-	// MoverJoint and PogoJoint are Box3D joint types that box3d-go cannot create or configure yet.
-	// They are named so Joint.Type never reports an unnamed value.
+	ParallelJoint   JointType = 0
+	DistanceJoint   JointType = 1
+	FilterJoint     JointType = 2
+	MotorJoint      JointType = 3
+	PrismaticJoint  JointType = 4
+	RevoluteJoint   JointType = 5
+	SphericalJoint  JointType = 6
+	WeldJoint       JointType = 7
+	WheelJoint      JointType = 8
 	MoverJoint      JointType = 9
 	PogoJoint       JointType = 10
 	MotionLockJoint JointType = 11
-	// TireJoint is a Box3D joint type that box3d-go cannot create or configure yet.
-	TireJoint JointType = 12
+	TireJoint       JointType = 12
 )
 
 // Property operation codes matching internal/box3dc/bridge_joints.h.
 const (
 	jopBoolCollideConnected     int32 = 1
+	jopBoolIsAwake              int32 = 2
 	jopBoolDistSpring           int32 = 10
 	jopBoolDistLimit            int32 = 11
 	jopBoolDistMotor            int32 = 12
@@ -49,6 +47,7 @@ const (
 	jopBoolMotionLockLinearY    int32 = 61
 	jopBoolMotionLockLinearZ    int32 = 62
 	jopBoolMotionLockAngularXY  int32 = 63
+	jopBoolTireSaturated        int32 = 70
 
 	jopF32LinearSeparation     int32 = 1
 	jopF32AngularSeparation    int32 = 2
@@ -93,6 +92,7 @@ const (
 	jopF32RevMotorSpeed        int32 = 56
 	jopF32RevMotorTorque       int32 = 57
 	jopF32RevMaxMotorTorque    int32 = 58
+	jopF32RevMaxSpringTorque   int32 = 59
 	jopF32SphConeLimit         int32 = 60
 	jopF32SphConeAngle         int32 = 61
 	jopF32SphLowerTwist        int32 = 62
@@ -121,6 +121,24 @@ const (
 	jopF32WheelTargetSteer     int32 = 93
 	jopF32WheelSteerAngle      int32 = 94
 	jopF32WheelSteerTorque     int32 = 95
+	jopF32MoverMaxVelForce     int32 = 100
+	jopF32PogoRestLength       int32 = 110
+	jopF32PogoHertz            int32 = 111
+	jopF32PogoDamping          int32 = 112
+	jopF32PogoMaxTension       int32 = 113
+	jopF32PogoMaxCompression   int32 = 114
+	jopF32PogoCurrentLength    int32 = 115
+	jopF32PogoCurrentSpeed     int32 = 116
+	jopF32PogoImpulse          int32 = 117
+	jopF32TireBrakeForce       int32 = 120
+	jopF32TireSuspLength       int32 = 121
+	jopF32TireNormalForce      int32 = 122
+	jopF32TireLateralForce     int32 = 123
+	jopF32TireRollingForce     int32 = 124
+	jopF32TireSuspImpulse      int32 = 125
+	jopF32TireStopImpulse      int32 = 126
+	jopF32TireLateralImpulse   int32 = 127
+	jopF32TireRollingImpulse   int32 = 128
 
 	jopF32x2ConstraintTuning     int32 = 1
 	jopF32x2DistSpringForceRange int32 = 10
@@ -137,6 +155,9 @@ const (
 	jopVec3MotorAngVel      int32 = 11
 	jopVec3SphMotorVel      int32 = 20
 	jopVec3SphMotorTorque   int32 = 21
+	jopVec3MoverLinVel      int32 = 30
+	jopVec3PogoNormal       int32 = 40
+	jopVec3TireNormal       int32 = 50
 
 	jopQuatSphTargetRot int32 = 1
 )
@@ -435,28 +456,31 @@ func DefaultPrismaticJointDef() PrismaticJointDef {
 	}
 }
 
-// RevoluteJointDef configures a 1-DOF hinge joint rotating around the local X-axis with optional spring,
+// RevoluteJointDef configures a 1-DOF hinge joint rotating around the local Z-axis with optional spring,
 // angle limits, and angular motor (mirrors b3RevoluteJointDef).
 type RevoluteJointDef struct {
-	Base           JointDef
-	TargetAngle    float32
-	EnableSpring   bool
-	Hertz          float32
-	DampingRatio   float32
-	EnableLimit    bool
-	LowerAngle     float32
-	UpperAngle     float32
-	EnableMotor    bool
-	MaxMotorTorque float32
-	MotorSpeed     float32
-	initialized    bool
+	Base         JointDef
+	TargetAngle  float32
+	EnableSpring bool
+	Hertz        float32
+	DampingRatio float32
+	// MaxSpringTorque caps the spring torque, usually in newton-meters. The default is unlimited.
+	MaxSpringTorque float32
+	EnableLimit     bool
+	LowerAngle      float32
+	UpperAngle      float32
+	EnableMotor     bool
+	MaxMotorTorque  float32
+	MotorSpeed      float32
+	initialized     bool
 }
 
 // DefaultRevoluteJointDef returns Box3D's default RevoluteJointDef (b3DefaultRevoluteJointDef).
 func DefaultRevoluteJointDef() RevoluteJointDef {
 	return RevoluteJointDef{
-		Base:        DefaultJointDef(),
-		initialized: true,
+		Base:            DefaultJointDef(),
+		MaxSpringTorque: math.MaxFloat32,
+		initialized:     true,
 	}
 }
 
@@ -567,6 +591,152 @@ func DefaultMotionLockJointDef() MotionLockJointDef {
 	}
 }
 
+// MoverJointDef configures a joint that drives BodyB's linear velocity relative to BodyA toward a
+// commanded velocity in a plane, using at most MaxForce (mirrors b3MoverJointDef). It is the ground
+// drive of a dynamic character: BodyA is the surface the character stands on and BodyB is the
+// character. Only the velocity components along the X and Z axes of the joint frame on BodyB
+// (Base.LocalFrameB) are driven, so that frame's Y axis is the free "up" direction; in a Z-up world
+// rotate LocalFrameB so its Y axis points along world Z. The joint applies no torque and does not
+// constrain position, so pair it with a PogoJoint or contacts to hold the character up.
+type MoverJointDef struct {
+	Base JointDef
+	// LinearVelocity is the desired velocity of BodyB relative to BodyA, in world space.
+	LinearVelocity Vec3
+	// MaxForce is the largest force, in newtons, the joint may use to reach LinearVelocity.
+	MaxForce    float32
+	initialized bool
+}
+
+// DefaultMoverJointDef returns Box3D's default MoverJointDef, with zero velocity and zero force
+// (b3DefaultMoverJointDef).
+func DefaultMoverJointDef() MoverJointDef {
+	return MoverJointDef{
+		Base:        DefaultJointDef(),
+		initialized: true,
+	}
+}
+
+// PogoJointDef configures a soft, one-sided-clamped spring that holds BodyB a rest length above a
+// ground contact on BodyA (mirrors b3PogoJointDef). It is the "pogo stick" of a dynamic character:
+// BodyA is the surface under the character and BodyB is the character. The joint does no collision
+// itself. The caller casts a ray or shape down from the character each step and gives the joint the
+// hit: Base.LocalFrameA.P is the hit point in BodyA's local space and Normal is the hit normal in
+// world space. Base.LocalFrameB.P is the point on the character the spring attaches to, and the Y
+// axis of Base.LocalFrameB is the pogo axis along which length is measured; in a Z-up world rotate
+// LocalFrameB so its Y axis points along world Z. Upstream recreates the joint whenever the ground
+// body changes, carrying Joint.PogoImpulse and Joint.PogoCurrentSpeed into Impulse and Velocity so
+// the spring does not restart from rest.
+type PogoJointDef struct {
+	Base JointDef
+	// Normal is the unit contact normal in world space; the spring force acts along it.
+	Normal Vec3
+	// Hertz is the spring stiffness in cycles per second. Zero disables the spring.
+	Hertz float32
+	// DampingRatio is the non-dimensional spring damping ratio.
+	DampingRatio float32
+	// RestLength is the spring length, measured along the pogo axis, that the joint settles at.
+	RestLength float32
+	// MaxTensionForce caps how hard the pogo may pull BodyB toward the ground, in newtons.
+	MaxTensionForce float32
+	// MaxCompressionForce caps how hard the pogo may push BodyB away from the ground, in newtons.
+	MaxCompressionForce float32
+	// Impulse seeds the joint's accumulated impulse, usually from the joint it replaces.
+	Impulse float32
+	// Velocity seeds the spring's internal velocity, usually from the joint it replaces.
+	Velocity    float32
+	initialized bool
+}
+
+// DefaultPogoJointDef returns Box3D's default PogoJointDef: a +Y normal and everything else zero,
+// so the spring is disabled until Hertz and the force limits are set (b3DefaultPogoJointDef).
+func DefaultPogoJointDef() PogoJointDef {
+	return PogoJointDef{
+		Base:        DefaultJointDef(),
+		Normal:      Vec3{Y: 1},
+		initialized: true,
+	}
+}
+
+// TireJointDef configures a joint that holds a vehicle chassis on the ground under one wheel without
+// a wheel body (mirrors b3TireJointDef). BodyA is the ground under the wheel (static, kinematic, or
+// dynamic) and BodyB is the chassis. The joint does no collision itself. The caller casts the wheel
+// against the world each step and gives the joint the hit: Base.LocalFrameA.P is the contact point
+// in BodyA's local space and Normal is the contact normal in world space. Base.LocalFrameB is the
+// wheel mount on the chassis: its origin is where the hub sits at full compression, its X axis is the
+// suspension axis pointing up into the chassis, and its Z axis is the axle. Steer by rotating
+// LocalFrameB about its X axis with Joint.SetLocalFrameB.
+//
+// Keep Base.CollideConnected true so the chassis still collides with the ground under it. While the
+// wheel stays on the same ground body, update the joint in place with Joint.TireSetContact and
+// Joint.TireSetBrakeForce. When the ground body changes, destroy the joint and create a new one,
+// carrying Joint.TireSuspensionImpulse, TireStopImpulse, TireLateralImpulse, and TireRollingImpulse
+// into the matching def fields so the wheel does not drop. When the cast finds nothing, destroy the
+// joint.
+type TireJointDef struct {
+	Base JointDef
+	// Normal is the unit contact normal in world space.
+	Normal Vec3
+	// Radius is the wheel radius.
+	Radius float32
+	// HalfWidth is the wheel half width, in [0, Radius]. Zero is a thin disc.
+	HalfWidth float32
+	// MaxSuspensionLength is the suspension travel below the mount; the spring lets go past it.
+	MaxSuspensionLength float32
+	// RestLength is the spring rest length. It may exceed MaxSuspensionLength to preload the spring.
+	RestLength float32
+	// SuspensionHertz is the suspension stiffness in cycles per second. Zero disables the spring.
+	SuspensionHertz float32
+	// SuspensionDampingRatio is the damping ratio while the suspension extends (1 is critical).
+	SuspensionDampingRatio float32
+	// BumpDampingRatio is the damping ratio while the suspension compresses.
+	BumpDampingRatio float32
+	// MaxSuspensionForce caps the suspension spring force, in newtons.
+	MaxSuspensionForce float32
+	// BumpStopHertz is the bottom-out stiffness. Zero makes the bump stop a rigid contact.
+	BumpStopHertz float32
+	// BumpStopDampingRatio is the bottom-out damping ratio.
+	BumpStopDampingRatio float32
+	// LateralFriction is the friction coefficient along the axle.
+	LateralFriction float32
+	// RollingFriction is the friction coefficient along the rolling direction (the tire grip).
+	RollingFriction float32
+	// RollingResistance scales the normal force into a force that resists rolling.
+	RollingResistance float32
+	// BrakeForce is the current brake force, in newtons.
+	BrakeForce float32
+	// TireForceHeight lifts the point where friction acts on the chassis from the contact toward the
+	// hub. Zero is physical; raising it reduces the roll moment of the tire forces.
+	TireForceHeight float32
+	// SuspensionImpulse, StopImpulse, LateralImpulse, and RollingImpulse seed the joint's accumulated
+	// impulses, usually from the tire joint it replaces.
+	SuspensionImpulse float32
+	StopImpulse       float32
+	LateralImpulse    float32
+	RollingImpulse    float32
+	initialized       bool
+}
+
+// DefaultTireJointDef returns Box3D's default TireJointDef (b3DefaultTireJointDef).
+func DefaultTireJointDef() TireJointDef {
+	lu := float32(currentLengthUnits())
+	return TireJointDef{
+		Base:                   DefaultJointDef(),
+		Normal:                 Vec3{Y: 1},
+		Radius:                 0.5 * lu,
+		MaxSuspensionLength:    0.1 * lu,
+		RestLength:             0.1 * lu,
+		SuspensionHertz:        2.0,
+		SuspensionDampingRatio: 0.5,
+		BumpDampingRatio:       0.5,
+		MaxSuspensionForce:     math.MaxFloat32,
+		BumpStopDampingRatio:   1.0,
+		LateralFriction:        0.8,
+		RollingFriction:        0.8,
+		RollingResistance:      0.02,
+		initialized:            true,
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Joint Validation Helpers
 // ---------------------------------------------------------------------------
@@ -605,6 +775,60 @@ func validateJointDamping(d float32) error {
 	}
 	if d < 0 || float64(d) > maxSafeDamping {
 		return ErrInvalidConfig
+	}
+	return nil
+}
+
+// validateJointUnitVector accepts only finite unit vectors (Box3D's b3IsNormalized tolerance).
+func validateJointUnitVector(v Vec3) error {
+	if !isFiniteVec3(v) {
+		return ErrNonFinite
+	}
+	if !v.IsNormalized() {
+		return ErrInvalidConfig
+	}
+	return nil
+}
+
+// validateJointLength accepts a finite, non-negative length no larger than Box3D's local coordinate limit.
+func validateJointLength(v float32) error {
+	if !isFinite32(v) {
+		return ErrNonFinite
+	}
+	if v < 0 || float64(v) > effectiveLocalHugeCoord() {
+		return ErrInvalidConfig
+	}
+	return nil
+}
+
+// validateJointCoefficient accepts a finite, non-negative friction-like coefficient.
+func validateJointCoefficient(v float32) error {
+	if !isFinite32(v) {
+		return ErrNonFinite
+	}
+	if v < 0 || float64(v) > maxSafeMaterialCoeff {
+		return ErrInvalidConfig
+	}
+	return nil
+}
+
+// validateJointSeedImpulse accepts a finite warm-start impulse within the safe force/impulse range.
+// The bridge additionally checks it against the connected bodies' mass and inertia.
+func validateJointSeedImpulse(v float32) error {
+	if !isFinite32(v) {
+		return ErrNonFinite
+	}
+	if math.Abs(float64(v)) > maxSafeForceImpulse {
+		return ErrInvalidConfig
+	}
+	return nil
+}
+
+func firstJointError(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -808,6 +1032,9 @@ func (w World) CreateRevoluteJoint(def RevoluteJointDef) (Joint, error) {
 	if err := validateJointDamping(def.DampingRatio); err != nil {
 		return Joint{}, err
 	}
+	if err := validateNonNegThreshold(def.MaxSpringTorque); err != nil {
+		return Joint{}, err
+	}
 	const pi32 = float32(math.Pi)
 	if def.TargetAngle < -pi32 || def.TargetAngle > pi32 ||
 		def.LowerAngle > def.UpperAngle ||
@@ -912,6 +1139,89 @@ func (w World) CreateMotionLockJoint(def MotionLockJointDef) (Joint, error) {
 		return Joint{}, err
 	}
 	packed, st := backendCreateMotionLockJoint(w.Store(), def)
+	return finishJointCreate(w, packed, st, def.Base.UserData)
+}
+
+// CreateMoverJoint creates a MoverJoint in w from def (initialized via DefaultMoverJointDef; mirrors b3CreateMoverJoint).
+func (w World) CreateMoverJoint(def MoverJointDef) (Joint, error) {
+	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
+		return Joint{}, err
+	}
+	if err := validateLinearVelocity(def.LinearVelocity); err != nil {
+		return Joint{}, err
+	}
+	if err := validateNonNegThreshold(def.MaxForce); err != nil {
+		return Joint{}, err
+	}
+	packed, st := backendCreateMoverJoint(w.Store(), def)
+	return finishJointCreate(w, packed, st, def.Base.UserData)
+}
+
+// CreatePogoJoint creates a PogoJoint in w from def (initialized via DefaultPogoJointDef; mirrors b3CreatePogoJoint).
+// It returns ErrInvalidConfig if def.Normal is not unit length, or if def.Impulse is too large for the
+// connected bodies' mass and inertia.
+func (w World) CreatePogoJoint(def PogoJointDef) (Joint, error) {
+	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
+		return Joint{}, err
+	}
+	if err := firstJointError(
+		validateJointUnitVector(def.Normal),
+		validateJointHertz(def.Hertz),
+		validateJointDamping(def.DampingRatio),
+		validateJointLength(def.RestLength),
+		validateNonNegThreshold(def.MaxTensionForce),
+		validateNonNegThreshold(def.MaxCompressionForce),
+		validateJointSeedImpulse(def.Impulse),
+	); err != nil {
+		return Joint{}, err
+	}
+	if !isFinite32(def.Velocity) {
+		return Joint{}, ErrNonFinite
+	}
+	if math.Abs(float64(def.Velocity)) > maxSafeLinearVelocity {
+		return Joint{}, ErrInvalidConfig
+	}
+	packed, st := backendCreatePogoJoint(w.Store(), def)
+	return finishJointCreate(w, packed, st, def.Base.UserData)
+}
+
+// CreateTireJoint creates a TireJoint in w from def (initialized via DefaultTireJointDef; mirrors b3CreateTireJoint).
+// It returns ErrInvalidConfig if def.Normal is not unit length, if def.HalfWidth exceeds def.Radius, or
+// if the seeded impulses are too large for the connected bodies' mass and inertia.
+func (w World) CreateTireJoint(def TireJointDef) (Joint, error) {
+	if err := validateBaseJointDef(w, &def.Base, def.initialized); err != nil {
+		return Joint{}, err
+	}
+	if err := firstJointError(
+		validateJointUnitVector(def.Normal),
+		validateJointLength(def.Radius),
+		validateJointLength(def.HalfWidth),
+		validateJointLength(def.MaxSuspensionLength),
+		validateJointLength(def.RestLength),
+		validateJointHertz(def.SuspensionHertz),
+		validateJointDamping(def.SuspensionDampingRatio),
+		validateJointDamping(def.BumpDampingRatio),
+		validateNonNegThreshold(def.MaxSuspensionForce),
+		validateJointHertz(def.BumpStopHertz),
+		validateJointDamping(def.BumpStopDampingRatio),
+		validateJointCoefficient(def.LateralFriction),
+		validateJointCoefficient(def.RollingFriction),
+		validateJointCoefficient(def.RollingResistance),
+		validateNonNegThreshold(def.BrakeForce),
+		validateJointSeedImpulse(def.SuspensionImpulse),
+		validateJointSeedImpulse(def.StopImpulse),
+		validateJointSeedImpulse(def.LateralImpulse),
+		validateJointSeedImpulse(def.RollingImpulse),
+	); err != nil {
+		return Joint{}, err
+	}
+	if !isFinite32(def.TireForceHeight) {
+		return Joint{}, ErrNonFinite
+	}
+	if def.HalfWidth > def.Radius || math.Abs(float64(def.TireForceHeight)) > effectiveLocalHugeCoord() {
+		return Joint{}, ErrInvalidConfig
+	}
+	packed, st := backendCreateTireJoint(w.Store(), def)
 	return finishJointCreate(w, packed, st, def.Base.UserData)
 }
 
@@ -1049,6 +1359,12 @@ func (j Joint) SetUserData(v any) error {
 	}
 	setJointUserData(j.world0, j.packed(), v)
 	return nil
+}
+
+// IsAwake reports whether j is in the awake solver set, which is the case while at least one of its
+// bodies is awake and the joint is being simulated (mirrors b3Joint_IsAwake).
+func (j Joint) IsAwake() (bool, error) {
+	return j.getBool(-1, jopBoolIsAwake, true)
 }
 
 // WakeBodies wakes both bodies connected by j (b3Joint_WakeBodies).
@@ -1596,6 +1912,18 @@ func (j Joint) RevoluteSetSpringDampingRatio(dampingRatio float32) error {
 	return j.setF32(RevoluteJoint, jopF32RevDamping, dampingRatio, validateJointDamping)
 }
 
+// RevoluteMaxSpringTorque returns the cap on j's spring torque, usually in newton-meters
+// (mirrors b3RevoluteJoint_GetMaxSpringTorque).
+func (j Joint) RevoluteMaxSpringTorque() (float32, error) {
+	return j.getF32(RevoluteJoint, jopF32RevMaxSpringTorque, false)
+}
+
+// RevoluteSetMaxSpringTorque sets the cap on j's spring torque, usually in newton-meters
+// (mirrors b3RevoluteJoint_SetMaxSpringTorque).
+func (j Joint) RevoluteSetMaxSpringTorque(torque float32) error {
+	return j.setF32(RevoluteJoint, jopF32RevMaxSpringTorque, torque, validateNonNegThreshold)
+}
+
 func (j Joint) RevoluteTargetAngle() (float32, error) {
 	return j.getF32(RevoluteJoint, jopF32RevTargetAngle, false)
 }
@@ -2053,4 +2381,230 @@ func (j Joint) MotionLockEnableAngularLock(flag bool) error {
 // joint frame on BodyA is locked (mirrors b3MotionLockJoint_IsAngularLockEnabled).
 func (j Joint) MotionLockIsAngularLockEnabled() (bool, error) {
 	return j.getBool(MotionLockJoint, jopBoolMotionLockAngularXY, false)
+}
+
+// ---------------------------------------------------------------------------
+// 10. MoverJoint Type-Specific Methods (b3MoverJoint_*)
+// ---------------------------------------------------------------------------
+
+// MoverLinearVelocity returns the world-space velocity of BodyB relative to BodyA that j drives
+// toward (mirrors b3MoverJoint_GetLinearVelocity).
+func (j Joint) MoverLinearVelocity() (Vec3, error) {
+	return j.getVec3(MoverJoint, jopVec3MoverLinVel)
+}
+
+// MoverSetLinearVelocity sets the world-space velocity of BodyB relative to BodyA that j drives
+// toward. Only its components along the X and Z axes of the joint frame on BodyB are driven
+// (mirrors b3MoverJoint_SetLinearVelocity). It does not wake the bodies; call Joint.WakeBodies if needed.
+func (j Joint) MoverSetLinearVelocity(velocity Vec3) error {
+	return j.setVec3(MoverJoint, jopVec3MoverLinVel, velocity, validateLinearVelocity)
+}
+
+// MoverMaxVelocityForce returns the largest force, in newtons, j may use to reach its velocity
+// (mirrors b3MoverJoint_GetMaxVelocityForce).
+func (j Joint) MoverMaxVelocityForce() (float32, error) {
+	return j.getF32(MoverJoint, jopF32MoverMaxVelForce, false)
+}
+
+// MoverSetMaxVelocityForce sets the largest force, in newtons, j may use to reach its velocity
+// (mirrors b3MoverJoint_SetMaxVelocityForce).
+func (j Joint) MoverSetMaxVelocityForce(maxForce float32) error {
+	return j.setF32(MoverJoint, jopF32MoverMaxVelForce, maxForce, validateNonNegThreshold)
+}
+
+// ---------------------------------------------------------------------------
+// 11. PogoJoint Type-Specific Methods (b3PogoJoint_*)
+// ---------------------------------------------------------------------------
+
+// PogoRestLength returns j's spring rest length (mirrors b3PogoJoint_GetRestLength).
+func (j Joint) PogoRestLength() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoRestLength, false)
+}
+
+// PogoSetRestLength sets j's spring rest length (mirrors b3PogoJoint_SetRestLength).
+func (j Joint) PogoSetRestLength(length float32) error {
+	return j.setF32(PogoJoint, jopF32PogoRestLength, length, validateJointLength)
+}
+
+// PogoSpringHertz returns j's spring stiffness in cycles per second (mirrors b3PogoJoint_GetSpringHertz).
+func (j Joint) PogoSpringHertz() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoHertz, false)
+}
+
+// PogoSetSpringHertz sets j's spring stiffness in cycles per second; zero disables the spring
+// (mirrors b3PogoJoint_SetSpringHertz).
+func (j Joint) PogoSetSpringHertz(hertz float32) error {
+	return j.setF32(PogoJoint, jopF32PogoHertz, hertz, validateJointHertz)
+}
+
+// PogoSpringDampingRatio returns j's spring damping ratio (mirrors b3PogoJoint_GetSpringDampingRatio).
+func (j Joint) PogoSpringDampingRatio() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoDamping, false)
+}
+
+// PogoSetSpringDampingRatio sets j's spring damping ratio (mirrors b3PogoJoint_SetSpringDampingRatio).
+func (j Joint) PogoSetSpringDampingRatio(dampingRatio float32) error {
+	return j.setF32(PogoJoint, jopF32PogoDamping, dampingRatio, validateJointDamping)
+}
+
+// PogoMaxTensionForce returns the largest force, in newtons, with which j may pull BodyB toward the
+// ground (mirrors b3PogoJoint_GetMaxTensionForce).
+func (j Joint) PogoMaxTensionForce() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoMaxTension, false)
+}
+
+// PogoSetMaxTensionForce sets the largest force, in newtons, with which j may pull BodyB toward the
+// ground. Zero stops the pogo from pulling down, for example while jumping
+// (mirrors b3PogoJoint_SetMaxTensionForce).
+func (j Joint) PogoSetMaxTensionForce(force float32) error {
+	return j.setF32(PogoJoint, jopF32PogoMaxTension, force, validateNonNegThreshold)
+}
+
+// PogoMaxCompressionForce returns the largest force, in newtons, with which j may push BodyB away
+// from the ground (mirrors b3PogoJoint_GetMaxCompressionForce).
+func (j Joint) PogoMaxCompressionForce() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoMaxCompression, false)
+}
+
+// PogoSetMaxCompressionForce sets the largest force, in newtons, with which j may push BodyB away
+// from the ground (mirrors b3PogoJoint_SetMaxCompressionForce).
+func (j Joint) PogoSetMaxCompressionForce(force float32) error {
+	return j.setF32(PogoJoint, jopF32PogoMaxCompression, force, validateNonNegThreshold)
+}
+
+// PogoNormal returns j's contact normal in world space (mirrors b3PogoJoint_GetNormal).
+func (j Joint) PogoNormal() (Vec3, error) {
+	return j.getVec3(PogoJoint, jopVec3PogoNormal)
+}
+
+// PogoSetNormal sets j's contact normal in world space. normal must be unit length, otherwise
+// ErrInvalidConfig is returned (mirrors b3PogoJoint_SetNormal). To move the contact point as well,
+// use Joint.SetLocalFrameA.
+func (j Joint) PogoSetNormal(normal Vec3) error {
+	return j.setVec3(PogoJoint, jopVec3PogoNormal, normal, validateJointUnitVector)
+}
+
+// PogoCurrentLength returns the current distance from the contact point on BodyA to the attachment
+// point on BodyB, measured along the pogo axis (mirrors b3PogoJoint_GetCurrentLength).
+func (j Joint) PogoCurrentLength() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoCurrentLength, true)
+}
+
+// PogoCurrentSpeed returns the spring's internal velocity from the most recent World.Step. Feed it
+// into PogoJointDef.Velocity when recreating the joint (mirrors b3PogoJoint_GetCurrentSpeed).
+func (j Joint) PogoCurrentSpeed() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoCurrentSpeed, false)
+}
+
+// PogoImpulse returns j's accumulated impulse along its normal from the most recent World.Step;
+// positive pushes BodyB away from the ground. Feed it into PogoJointDef.Impulse when recreating the
+// joint (mirrors b3PogoJoint_GetImpulse).
+func (j Joint) PogoImpulse() (float32, error) {
+	return j.getF32(PogoJoint, jopF32PogoImpulse, false)
+}
+
+// ---------------------------------------------------------------------------
+// 12. TireJoint Type-Specific Methods (b3TireJoint_*)
+// ---------------------------------------------------------------------------
+
+// TireSetContact updates the ground contact under the wheel: localPointA is the contact point in
+// BodyA's local space and normal is the unit contact normal in world space. Call it each step with
+// the result of the wheel cast while the wheel stays on the same ground body
+// (mirrors b3TireJoint_SetContact). A normal that is not unit length returns ErrInvalidConfig.
+func (j Joint) TireSetContact(localPointA, normal Vec3) error {
+	if !j.checkWorldLive() {
+		return ErrInvalidJoint
+	}
+	if isWorldMutationLocked(j.world0) {
+		return ErrWorldLocked
+	}
+	if !isFiniteVec3(localPointA) {
+		return ErrNonFinite
+	}
+	limit := effectiveLocalHugeCoord()
+	if math.Abs(float64(localPointA.X)) > limit || math.Abs(float64(localPointA.Y)) > limit || math.Abs(float64(localPointA.Z)) > limit {
+		return ErrInvalidConfig
+	}
+	if err := validateJointUnitVector(normal); err != nil {
+		return err
+	}
+	return mapJointStatus(backendJointTireSetContact(j.packed(), localPointA, normal))
+}
+
+// TireNormal returns j's contact normal in world space (mirrors b3TireJoint_GetNormal). The normal
+// is stored relative to BodyA, so it turns with that body.
+func (j Joint) TireNormal() (Vec3, error) {
+	if !j.checkWorldLive() {
+		return Vec3{}, ErrInvalidJoint
+	}
+	if isWorldStepLocked(j.world0) {
+		return Vec3{}, ErrWorldLocked
+	}
+	return j.getVec3(TireJoint, jopVec3TireNormal)
+}
+
+// TireSetBrakeForce sets j's brake force in newtons (mirrors b3TireJoint_SetBrakeForce).
+func (j Joint) TireSetBrakeForce(force float32) error {
+	return j.setF32(TireJoint, jopF32TireBrakeForce, force, validateNonNegThreshold)
+}
+
+// TireBrakeForce returns j's brake force in newtons (mirrors b3TireJoint_GetBrakeForce).
+func (j Joint) TireBrakeForce() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireBrakeForce, false)
+}
+
+// TireSuspensionLength returns how far the hub currently hangs below the wheel mount along the
+// suspension axis: zero at full compression and larger as the suspension extends. It is computed
+// from the current body transforms and is not clamped to MaxSuspensionLength
+// (mirrors b3TireJoint_GetSuspensionLength).
+func (j Joint) TireSuspensionLength() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireSuspLength, true)
+}
+
+// TireNormalForce returns the suspension plus bump-stop force along the contact normal from the most
+// recent World.Step, in newtons (mirrors b3TireJoint_GetNormalForce).
+func (j Joint) TireNormalForce() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireNormalForce, false)
+}
+
+// TireLateralForce returns the friction force along the axle from the most recent World.Step, in
+// newtons (mirrors b3TireJoint_GetLateralForce).
+func (j Joint) TireLateralForce() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireLateralForce, false)
+}
+
+// TireRollingForce returns the friction force along the rolling direction from the most recent
+// World.Step, in newtons (mirrors b3TireJoint_GetRollingForce).
+func (j Joint) TireRollingForce() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireRollingForce, false)
+}
+
+// TireIsSaturated reports whether the tire's friction reached the edge of its friction ellipse in
+// the most recent World.Step, which means the tire is sliding (mirrors b3TireJoint_IsSaturated).
+func (j Joint) TireIsSaturated() (bool, error) {
+	return j.getBool(TireJoint, jopBoolTireSaturated, false)
+}
+
+// TireSuspensionImpulse returns the accumulated suspension impulse. Feed it into
+// TireJointDef.SuspensionImpulse when recreating the joint (mirrors b3TireJoint_GetSuspensionImpulse).
+func (j Joint) TireSuspensionImpulse() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireSuspImpulse, false)
+}
+
+// TireStopImpulse returns the accumulated bump-stop impulse. Feed it into TireJointDef.StopImpulse
+// when recreating the joint (mirrors b3TireJoint_GetStopImpulse).
+func (j Joint) TireStopImpulse() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireStopImpulse, false)
+}
+
+// TireLateralImpulse returns the accumulated lateral friction impulse. Feed it into
+// TireJointDef.LateralImpulse when recreating the joint (mirrors b3TireJoint_GetLateralImpulse).
+func (j Joint) TireLateralImpulse() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireLateralImpulse, false)
+}
+
+// TireRollingImpulse returns the accumulated rolling friction impulse. Feed it into
+// TireJointDef.RollingImpulse when recreating the joint (mirrors b3TireJoint_GetRollingImpulse).
+func (j Joint) TireRollingImpulse() (float32, error) {
+	return j.getF32(TireJoint, jopF32TireRollingImpulse, false)
 }

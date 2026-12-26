@@ -52,6 +52,9 @@ uint32_t box3d_create_world(const box3d_world_def* in) {
 	def.contactDampingRatio = in->contactDampingRatio;
 	def.contactSpeed = in->contactSpeed;
 	def.maximumLinearSpeed = in->maximumLinearSpeed;
+	def.isotropicInertiaTolerance = in->isotropicInertiaTolerance;
+	def.restitutionIterations = (int)in->restitutionIterations;
+	def.enableRestitutionPropagation = in->enableRestitutionPropagation;
 	def.workerCount = in->workerCount;
 	def.enableSleep = in->enableSleep;
 	def.enableContinuous = in->enableContinuous;
@@ -201,6 +204,7 @@ uint64_t box3d_create_body(uint32_t packedWorldId, const box3d_body_def* in) {
 	def.angularDamping = in->angularDamping;
 	def.gravityScale = in->gravityScale;
 	def.sleepThreshold = in->sleepThreshold;
+	def.safetyFactor = in->safetyFactor;
 	def.fixedRotation = in->fixedRotation;
 	def.enableSleep = in->enableSleep;
 	def.isAwake = in->isAwake;
@@ -821,6 +825,7 @@ b3ShapeDef box3d_make_shape_def_full(const box3d_shape_def* in, const box3d_surf
 	def.enablePreSolveEvents = in->enablePreSolveEvents;
 	def.invokeContactCreation = in->invokeContactCreation;
 	def.updateBodyMass = in->updateBodyMass;
+	def.enableSpeculativeContact = in->enableSpeculativeContact;
 	return def;
 }
 
@@ -1239,7 +1244,8 @@ bool box3d_mesh_build_at(
 	float weldTolerance,
 	bool weldVertices,
 	bool useMedianSplit,
-	bool identifyEdges
+	bool identifyEdges,
+	bool clockWiseWinding
 ) {
 	if (slot < 0 || vertices == NULL || vertexCount < 3 || indices == NULL || triangleCount < 1) {
 		return false;
@@ -1281,6 +1287,7 @@ bool box3d_mesh_build_at(
 	def.weldVertices = weldVertices;
 	def.useMedianSplit = useMedianSplit;
 	def.identifyEdges = identifyEdges;
+	def.clockWiseWinding = clockWiseWinding;
 
 	b3MeshData* mesh = b3CreateMesh(&def, NULL, 0);
 	if (mesh == NULL) {
@@ -1586,6 +1593,8 @@ static void box3d_copy_manifold(box3d_manifold* dst, const b3Manifold* src) {
 		dp->featureId = sp->featureId;
 		dp->triangleIndex = (int32_t)sp->triangleIndex;
 		dp->persisted = sp->persisted ? 1u : 0u;
+		dp->triangleFeature = sp->triangleFeature;
+		dp->meshFlags = sp->meshFlags;
 	}
 	dst->normal = (box3d_vec3){ src->normal.x, src->normal.y, src->normal.z };
 	dst->twistImpulse = src->twistImpulse;
@@ -1750,6 +1759,18 @@ box3d_contact_event_counts box3d_world_read_contact_events(
 			dst->normalY = src->normal.y;
 			dst->normalZ = src->normal.z;
 			dst->approachSpeed = src->approachSpeed;
+			dst->linVelAX = src->linearVelocityA.x;
+			dst->linVelAY = src->linearVelocityA.y;
+			dst->linVelAZ = src->linearVelocityA.z;
+			dst->angVelAX = src->angularVelocityA.x;
+			dst->angVelAY = src->angularVelocityA.y;
+			dst->angVelAZ = src->angularVelocityA.z;
+			dst->linVelBX = src->linearVelocityB.x;
+			dst->linVelBY = src->linearVelocityB.y;
+			dst->linVelBZ = src->linearVelocityB.z;
+			dst->angVelBX = src->angularVelocityB.x;
+			dst->angVelBY = src->angularVelocityB.y;
+			dst->angVelBZ = src->angularVelocityB.z;
 			dst->userMaterialIdA = src->userMaterialIdA;
 			dst->userMaterialIdB = src->userMaterialIdB;
 		}

@@ -423,7 +423,7 @@ func NewWorld(def WorldDef) (World, error) {
 	putBool(43, def.RestitutionCallback != nil)
 	putBool(44, def.EnqueueTask != nil)
 	putBool(45, def.CreateDebugShape != nil || def.DestroyDebugShape != nil)
-	putBool(46, false)
+	putBool(46, def.EnableRestitutionPropagation)
 	putBool(47, false)
 	putI32(48, expectedW0)
 	putI32(52, int32(def.Capacity.StaticShapeCount))
@@ -431,7 +431,9 @@ func NewWorld(def WorldDef) (World, error) {
 	putI32(60, int32(def.Capacity.StaticBodyCount))
 	putI32(64, int32(def.Capacity.DynamicBodyCount))
 	putI32(68, int32(def.Capacity.ContactCount))
-	e.writeScratch(72)
+	putF32(72, def.IsotropicInertiaTolerance)
+	putI32(76, int32(def.RestitutionIterations))
+	e.writeScratch(80)
 
 	packed := uint32(e.createWorld.Invoke().Int())
 	if packed == 0 {
@@ -477,7 +479,7 @@ func (w World) Step(dt float32, substeps int) error {
 		return ErrInvalidWorld
 	}
 	w0 := w.index1 - 1
-	if isWorldMutationLocked(w0) {
+	if isWorldStepBlocked(w0) {
 		return ErrWorldLocked
 	}
 	if err := validateStep(dt, substeps); err != nil {
@@ -667,7 +669,8 @@ func (w World) CreateBody(def BodyDef) (Body, error) {
 	putBool(97, def.IsEnabled)
 	putBool(98, def.AllowFastRotation)
 	putBool(99, def.EnableContactRecycling)
-	e.writeScratch(100)
+	putF32(100, def.SafetyFactor)
+	e.writeScratch(104)
 
 	if e.createBody.Invoke(int(w.Store())).Int() == 0 {
 		return Body{}, ErrInvalidWorld
@@ -1089,17 +1092,19 @@ func (e *wasmExports) writeShapeDef(d ShapeDef) {
 	putBool(63, d.EnablePreSolveEvents)
 	putU32(64, uint32(d.CustomColor))
 	putF32(68, d.ExplosionScale)
-	e.writeScratch(72)
+	putBool(72, d.EnableSpeculativeContact)
+	e.writeScratch(73)
 }
 
-func (e *wasmExports) finishShapeStatus(status int, world0 uint16, worldGen uint16, userData any) (Shape, error) {
+func (e *wasmExports) finishShapeStatus(status int, world0 uint16, worldGen uint16, def ShapeDef) (Shape, error) {
 	switch status {
 	case wasmStatusOK:
 		e.readScratch(8)
 		packed := getU64(0)
-		if userData != nil {
-			setShapeUserData(world0, packed, userData)
+		if def.UserData != nil {
+			setShapeUserData(world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, worldGen), nil
 	case wasmStatusStaticRequired:
 		return Shape{}, ErrStaticBodyRequired
@@ -1134,7 +1139,7 @@ func (b Body) CreateBoxShape(def ShapeDef, box Box) (Shape, error) {
 		float64(box.Center.X), float64(box.Center.Y), float64(box.Center.Z),
 		float64(rot.X), float64(rot.Y), float64(rot.Z), float64(rot.W),
 	).Int()
-	return e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	return e.finishShapeStatus(status, b.world0, b.worldGen, def)
 }
 
 // CreateSphereShape attaches a solid sphere collision shape to b using def.
@@ -1159,7 +1164,7 @@ func (b Body) CreateSphereShape(def ShapeDef, sphere Sphere) (Shape, error) {
 		float64(sphere.Center.X), float64(sphere.Center.Y), float64(sphere.Center.Z),
 		float64(sphere.Radius),
 	).Int()
-	return e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	return e.finishShapeStatus(status, b.world0, b.worldGen, def)
 }
 
 // CreateCapsuleShape attaches a solid capsule collision shape to b using def.
@@ -1185,7 +1190,7 @@ func (b Body) CreateCapsuleShape(def ShapeDef, capsule Capsule) (Shape, error) {
 		float64(capsule.Center2.X), float64(capsule.Center2.Y), float64(capsule.Center2.Z),
 		float64(capsule.Radius),
 	).Int()
-	return e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	return e.finishShapeStatus(status, b.world0, b.worldGen, def)
 }
 
 // NewHull computes a 3D convex hull collision asset from points using Quickhull.
@@ -1303,7 +1308,7 @@ func (b Body) CreateHullShape(def ShapeDef, hull Hull) (Shape, error) {
 	e.writeShapeDef(def)
 	hi, lo := splitU64(b.packed())
 	status := e.createHullShape.Invoke(hi, lo, int(hull.index1-1)).Int()
-	return e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	return e.finishShapeStatus(status, b.world0, b.worldGen, def)
 }
 
 // CreateTransformedHullShape clones hull, applies scale, rotates by localRotation,
@@ -1338,7 +1343,7 @@ func (b Body) CreateTransformedHullShape(def ShapeDef, hull Hull, localOffset Ve
 		float64(rot.X), float64(rot.Y), float64(rot.Z), float64(rot.W),
 		float64(scale.X), float64(scale.Y), float64(scale.Z),
 	).Int()
-	return e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	return e.finishShapeStatus(status, b.world0, b.worldGen, def)
 }
 
 // NewMesh builds a static triangle-mesh BVH collision asset from def (initialized via DefaultMeshDef).
@@ -1379,6 +1384,9 @@ func NewMesh(def MeshDef) (Mesh, error) {
 	}
 	if def.IdentifyEdges {
 		flags |= 4
+	}
+	if def.ClockWiseWinding {
+		flags |= 8
 	}
 
 	assetMu.Lock()
@@ -1480,7 +1488,7 @@ func (b Body) CreateMeshShape(def ShapeDef, mesh Mesh, scale Vec3) (Shape, error
 	hi, lo := splitU64(bodyPacked)
 	idx0 := mesh.index1 - 1
 	status := e.createMeshShape.Invoke(hi, lo, int(idx0), float64(scale.X), float64(scale.Y), float64(scale.Z)).Int()
-	shape, err := e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	shape, err := e.finishShapeStatus(status, b.world0, b.worldGen, def)
 	if err != nil {
 		return Shape{}, err
 	}
@@ -1593,7 +1601,7 @@ func (b Body) CreateHeightFieldShape(def ShapeDef, hf HeightField) (Shape, error
 	hi, lo := splitU64(bodyPacked)
 	idx0 := hf.index1 - 1
 	status := e.createHeightFieldShape.Invoke(hi, lo, int(idx0)).Int()
-	shape, err := e.finishShapeStatus(status, b.world0, b.worldGen, def.UserData)
+	shape, err := e.finishShapeStatus(status, b.world0, b.worldGen, def)
 	if err != nil {
 		return Shape{}, err
 	}

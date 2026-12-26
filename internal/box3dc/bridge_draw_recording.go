@@ -145,6 +145,10 @@ func RecPlayerStepFrame(slot int32) (bool, bool) {
 	return bool(stepped), ok
 }
 
+func RecPlayerSubStepFrame(slot int32) bool {
+	return bool(C.box3d_rec_player_sub_step_frame(C.int32_t(slot)))
+}
+
 func RecPlayerRestart(slot int32) bool {
 	return bool(C.box3d_rec_player_restart(C.int32_t(slot)))
 }
@@ -167,6 +171,10 @@ func RecPlayerGetFrameCount(slot int32) int32 {
 
 func RecPlayerIsAtEnd(slot int32) bool {
 	return bool(C.box3d_rec_player_is_at_end(C.int32_t(slot)))
+}
+
+func RecPlayerIsAtPreStep(slot int32) bool {
+	return bool(C.box3d_rec_player_is_at_pre_step(C.int32_t(slot)))
 }
 
 func RecPlayerHasDiverged(slot int32) bool {

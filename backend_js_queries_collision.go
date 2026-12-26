@@ -40,6 +40,14 @@ type wasmQCExports struct {
 	bodyOverlapShape      js.Value
 	bodyCollideMover      js.Value
 
+	worldOverlapAABBStatic  js.Value
+	worldOverlapShapeStatic js.Value
+	worldCastRayStatic      js.Value
+	worldCastShapeStatic    js.Value
+	bodyTimeOfImpactMover   js.Value
+	collideMeshAndHull      js.Value
+	collideMeshAndSphere    js.Value
+
 	treeCreateAt        js.Value
 	treeFreeAt          js.Value
 	treeCreateProxy     js.Value
@@ -133,6 +141,13 @@ func b3wasmQC() (*wasmExports, *wasmQCExports) {
 			bodyCastShape:             mod.Get("box3d_wasm_body_cast_shape"),
 			bodyOverlapShape:          mod.Get("box3d_wasm_body_overlap_shape"),
 			bodyCollideMover:          mod.Get("box3d_wasm_body_collide_mover"),
+			worldOverlapAABBStatic:    mod.Get("box3d_wasm_world_overlap_aabb_static"),
+			worldOverlapShapeStatic:   mod.Get("box3d_wasm_world_overlap_shape_static"),
+			worldCastRayStatic:        mod.Get("box3d_wasm_world_cast_ray_static"),
+			worldCastShapeStatic:      mod.Get("box3d_wasm_world_cast_shape_static"),
+			bodyTimeOfImpactMover:     mod.Get("box3d_wasm_body_time_of_impact_mover"),
+			collideMeshAndHull:        mod.Get("box3d_wasm_collide_mesh_and_hull"),
+			collideMeshAndSphere:      mod.Get("box3d_wasm_collide_mesh_and_sphere"),
 			treeCreateAt:              mod.Get("box3d_wasm_tree_create_at"),
 			treeFreeAt:                mod.Get("box3d_wasm_tree_free_at"),
 			treeCreateProxy:           mod.Get("box3d_wasm_tree_create_proxy"),
@@ -385,33 +400,45 @@ func backendWorldCastRayClosestEx(w World, origin Pos, translation Vec3, filter 
 	}, nil
 }
 
-func backendWorldOverlapAABB(packedWorld uint32, aabb AABB, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldOverlapAABB(packedWorld uint32, aabb AABB, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	e, q := b3wasmQC()
 	qcStageFilter(filter)
 	qcPutAABB(152, aabb)
 	q.writeBuf(e, 176)
-	if q.worldOverlapAABB.Invoke(int(packedWorld), int(callSlot)).Int() == 0 {
+	fn := q.worldOverlapAABB
+	if staticOnly {
+		fn = q.worldOverlapAABBStatic
+	}
+	if fn.Invoke(int(packedWorld), int(callSlot)).Int() == 0 {
 		return TreeStats{}, false
 	}
 	return qcReadTreeStats(e, q), true
 }
 
-func backendWorldOverlapShape(packedWorld uint32, origin Pos, proxy ShapeProxy, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldOverlapShape(packedWorld uint32, origin Pos, proxy ShapeProxy, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	e, q := b3wasmQC()
 	qcStageFilter(filter)
 	end := qcPutPoints(152, proxy.Points)
 	q.writeBuf(e, end)
-	if q.worldOverlapShape.Invoke(int(packedWorld), float64(origin.X), float64(origin.Y), float64(origin.Z), len(proxy.Points), float64(proxy.Radius), int(callSlot)).Int() == 0 {
+	fn := q.worldOverlapShape
+	if staticOnly {
+		fn = q.worldOverlapShapeStatic
+	}
+	if fn.Invoke(int(packedWorld), float64(origin.X), float64(origin.Y), float64(origin.Z), len(proxy.Points), float64(proxy.Radius), int(callSlot)).Int() == 0 {
 		return TreeStats{}, false
 	}
 	return qcReadTreeStats(e, q), true
 }
 
-func backendWorldCastRay(packedWorld uint32, origin Pos, translation Vec3, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldCastRay(packedWorld uint32, origin Pos, translation Vec3, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	e, q := b3wasmQC()
 	qcStageFilter(filter)
 	q.writeBuf(e, 152)
-	if q.worldCastRay.Invoke(
+	fn := q.worldCastRay
+	if staticOnly {
+		fn = q.worldCastRayStatic
+	}
+	if fn.Invoke(
 		int(packedWorld),
 		float64(origin.X), float64(origin.Y), float64(origin.Z),
 		float64(translation.X), float64(translation.Y), float64(translation.Z),
@@ -422,12 +449,16 @@ func backendWorldCastRay(packedWorld uint32, origin Pos, translation Vec3, filte
 	return qcReadTreeStats(e, q), true
 }
 
-func backendWorldCastShape(packedWorld uint32, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldCastShape(packedWorld uint32, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	e, q := b3wasmQC()
 	qcStageFilter(filter)
 	end := qcPutPoints(152, proxy.Points)
 	q.writeBuf(e, end)
-	if q.worldCastShape.Invoke(
+	fn := q.worldCastShape
+	if staticOnly {
+		fn = q.worldCastShapeStatic
+	}
+	if fn.Invoke(
 		int(packedWorld),
 		float64(origin.X), float64(origin.Y), float64(origin.Z),
 		len(proxy.Points), float64(proxy.Radius),
@@ -527,7 +558,9 @@ func backendBodyCollideMover(b Body, dst []BodyPlaneResult, origin Pos, mover Ca
 	qcStageFilter(filter)
 	qcPutWorldXf(152, bodyXf)
 	q.writeBuf(e, 192)
-	ptr := uint32(e.alloc.Invoke(maxPlanes * 40).Int())
+	// box3d_body_plane_result is 48 bytes: packed shape id, plane, point, then three int32 indices.
+	const planeSize = 48
+	ptr := uint32(e.alloc.Invoke(maxPlanes * planeSize).Int())
 	if ptr == 0 {
 		return dst, ErrInvalidBody
 	}
@@ -547,11 +580,11 @@ func backendBodyCollideMover(b Body, dst []BodyPlaneResult, origin Pos, mover Ca
 	if n == 0 {
 		return dst, nil
 	}
-	raw := make([]byte, n*40)
-	js.CopyBytesToGo(raw, e.memView(ptr, n*40))
+	raw := make([]byte, n*planeSize)
+	js.CopyBytesToGo(raw, e.memView(ptr, n*planeSize))
 	out := dst
 	for i := 0; i < n; i++ {
-		off := i * 40
+		off := i * planeSize
 		out = append(out, BodyPlaneResult{
 			Shape: makeShape(binary.LittleEndian.Uint64(raw[off:off+8]), b.worldGen),
 			Result: PlaneResult{
@@ -568,10 +601,45 @@ func backendBodyCollideMover(b Body, dst []BodyPlaneResult, origin Pos, mover Ca
 					Y: math.Float32frombits(binary.LittleEndian.Uint32(raw[off+28 : off+32])),
 					Z: math.Float32frombits(binary.LittleEndian.Uint32(raw[off+32 : off+36])),
 				},
+				TriangleIndex: int32(binary.LittleEndian.Uint32(raw[off+36 : off+40])),
+				ChildIndex:    int32(binary.LittleEndian.Uint32(raw[off+40 : off+44])),
+				MaterialIndex: int32(binary.LittleEndian.Uint32(raw[off+44 : off+48])),
 			},
 		})
 	}
 	return out, nil
+}
+
+func backendBodyTimeOfImpactMover(b Body, origin Pos, mover Capsule, translation Vec3, filter QueryFilter, bodyXf1, bodyXf2 Transform) (BodyTOIResult, error) {
+	e, q := b3wasmQC()
+	qcStageFilter(filter)
+	qcPutWorldXf(152, bodyXf1)
+	qcPutWorldXf(192, bodyXf2)
+	q.writeBuf(e, 232)
+	hi, lo := splitU64(b.packed())
+	if q.bodyTimeOfImpactMover.Invoke(
+		hi, lo,
+		float64(origin.X), float64(origin.Y), float64(origin.Z),
+		float64(mover.Center1.X), float64(mover.Center1.Y), float64(mover.Center1.Z),
+		float64(mover.Center2.X), float64(mover.Center2.Y), float64(mover.Center2.Z),
+		float64(mover.Radius),
+		float64(translation.X), float64(translation.Y), float64(translation.Z),
+	).Int() == 0 {
+		return BodyTOIResult{}, ErrInvalidBody
+	}
+	// box3d_body_toi_result: packed shape id (8), point (3 x f64), normal (3 x f32), fraction (f32).
+	q.readBuf(e, 48)
+	packed := qcGetU64(0)
+	if packed == 0 {
+		return BodyTOIResult{Fraction: 1}, nil
+	}
+	return BodyTOIResult{
+		Hit:      true,
+		Shape:    makeShape(packed, b.worldGen),
+		Point:    Pos{X: PosScalar(qcGetF64(8)), Y: PosScalar(qcGetF64(16)), Z: PosScalar(qcGetF64(24))},
+		Normal:   qcGetVec3(32),
+		Fraction: qcGetF32(44),
+	}, nil
 }
 
 // DynamicTree WASM backend
@@ -1239,4 +1307,49 @@ func backendCollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculat
 		copy(unsafe.Slice((*byte)(unsafe.Pointer(cache)), 8), wasmQCBuf[0:8])
 	}
 	return m, true
+}
+
+// qcReadMeshManifolds copies n box3d_manifold structs (268 bytes each, byte-compatible with
+// Manifold) from the start of the query buffer.
+func qcReadMeshManifolds(e *wasmExports, q *wasmQCExports, n int) ([]Manifold, bool) {
+	if n < 0 {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	if n > MaxMeshManifolds {
+		n = MaxMeshManifolds
+	}
+	const manifoldSize = int(unsafe.Sizeof(Manifold{}))
+	q.readBuf(e, n*manifoldSize)
+	out := make([]Manifold, n)
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), n*manifoldSize), wasmQCBuf[:n*manifoldSize])
+	return out, true
+}
+
+// backendCollideMeshAndHull returns up to maxManifolds manifolds, or ok == false for a bad slot.
+func backendCollideMeshAndHull(meshSlotA int32, scale Vec3, hullSlotB int32, xf LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, bool) {
+	e, q := b3wasmQC()
+	wasmPutLocalTransformBytes(wasmQCBuf[:28], xf)
+	q.writeBuf(e, 28)
+	n := q.collideMeshAndHull.Invoke(
+		int(meshSlotA), float64(scale.X), float64(scale.Y), float64(scale.Z),
+		int(hullSlotB),
+		boolInt(enableSpeculative), boolInt(handleGhosts), maxManifolds,
+	).Int()
+	return qcReadMeshManifolds(e, q, n)
+}
+
+// backendCollideMeshAndSphere returns up to maxManifolds manifolds, or ok == false for a bad slot.
+func backendCollideMeshAndSphere(meshSlotA int32, scale Vec3, sphereB Sphere, xf LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, bool) {
+	e, q := b3wasmQC()
+	wasmPutLocalTransformBytes(wasmQCBuf[:28], xf)
+	q.writeBuf(e, 28)
+	n := q.collideMeshAndSphere.Invoke(
+		int(meshSlotA), float64(scale.X), float64(scale.Y), float64(scale.Z),
+		float64(sphereB.Center.X), float64(sphereB.Center.Y), float64(sphereB.Center.Z), float64(sphereB.Radius),
+		boolInt(enableSpeculative), boolInt(handleGhosts), maxManifolds,
+	).Int()
+	return qcReadMeshManifolds(e, q, n)
 }

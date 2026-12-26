@@ -788,6 +788,27 @@ func (p RecPlayer) StepFrame() (bool, error) {
 	return stepped, nil
 }
 
+// SubStepFrame advances p like StepFrame, but pauses before the frame's world step whenever the
+// frame created a body, so the new bodies can be drawn at their creation pose. RecPlayer.IsAtPreStep
+// then reports true, and the next SubStepFrame (or StepFrame) call runs the step. A frame that
+// creates no body is stepped in one call (mirrors b3RecPlayer_SubStepFrame).
+func (p RecPlayer) SubStepFrame() error {
+	playerMu.Lock()
+	defer playerMu.Unlock()
+
+	slot, st, ok := checkPlayerSlotLocked(p)
+	if !ok {
+		return ErrInvalidRecPlayer
+	}
+	if !st.world.IsZero() && isWorldMutationLocked(st.world.index1-1) {
+		return ErrWorldLocked
+	}
+	if !backendRecPlayerSubStepFrame(slot) {
+		return ErrInvalidRecPlayer
+	}
+	return nil
+}
+
 // Restart rewinds p in-place back to frame 0 (mirrors b3RecPlayer_Restart).
 func (p RecPlayer) Restart() error {
 	playerMu.Lock()
@@ -872,6 +893,19 @@ func (p RecPlayer) IsAtEnd() (bool, error) {
 		return false, ErrInvalidRecPlayer
 	}
 	return backendRecPlayerIsAtEnd(slot), nil
+}
+
+// IsAtPreStep reports whether p is paused by SubStepFrame between a frame's body creation and its
+// world step (mirrors b3RecPlayer_IsAtPreStep).
+func (p RecPlayer) IsAtPreStep() (bool, error) {
+	playerMu.Lock()
+	defer playerMu.Unlock()
+
+	slot, _, ok := checkPlayerSlotLocked(p)
+	if !ok {
+		return false, ErrInvalidRecPlayer
+	}
+	return backendRecPlayerIsAtPreStep(slot), nil
 }
 
 // HasDiverged reports whether any stepped frame's post-step world state hash differed from the recording

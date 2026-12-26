@@ -21,6 +21,16 @@ var (
 	_ [32 - unsafe.Sizeof(MeshNode{})]byte
 	_ [unsafe.Sizeof(LocalTransform{}) - 28]byte
 	_ [28 - unsafe.Sizeof(LocalTransform{})]byte
+	_ [unsafe.Sizeof(Point2D{}) - 16]byte
+	_ [16 - unsafe.Sizeof(Point2D{})]byte
+)
+
+// Geometry sources accepted by box3d_wasm_hull_source_read_edge_cosines and
+// box3d_wasm_mesh_source_read_adjacency (BOX3D_GEOM_SOURCE_*).
+const (
+	wasmGeomSourceAsset    = 0
+	wasmGeomSourceShape    = 1
+	wasmGeomSourceCompound = 2
 )
 
 type wasmCGExports struct {
@@ -37,6 +47,10 @@ type wasmCGExports struct {
 	hullBuildCylinderAt    js.Value
 	hullBuildConeAt        js.Value
 	hullBuildRockAt        js.Value
+	hullBuildComplexAt     js.Value
+	hullSourceEdgeCosines  js.Value
+	hull2D                 js.Value
+	simplifyHull2D         js.Value
 
 	meshGetHeader              js.Value
 	meshReadArrays             js.Value
@@ -50,6 +64,7 @@ type wasmCGExports struct {
 	meshBuildBoxAt             js.Value
 	meshBuildHollowBoxAt       js.Value
 	meshBuildPlatformAt        js.Value
+	meshSourceAdjacency        js.Value
 
 	hfGetHeader       js.Value
 	hfReadArrays      js.Value
@@ -72,6 +87,10 @@ type wasmCGExports struct {
 	compoundReadMeshArrays js.Value
 	compoundQueryAABB      js.Value
 	createCompoundShape    js.Value
+
+	compoundReadMeshMaterialIndices js.Value
+	shapeCheckCompoundSlot          js.Value
+	compoundGetBounds               js.Value
 }
 
 var (
@@ -96,6 +115,10 @@ func b3wasmCG() (*wasmExports, *wasmCGExports) {
 			hullBuildCylinderAt:        mod.Get("box3d_wasm_hull_build_cylinder_at"),
 			hullBuildConeAt:            mod.Get("box3d_wasm_hull_build_cone_at"),
 			hullBuildRockAt:            mod.Get("box3d_wasm_hull_build_rock_at"),
+			hullBuildComplexAt:         mod.Get("box3d_wasm_hull_build_complex_at"),
+			hullSourceEdgeCosines:      mod.Get("box3d_wasm_hull_source_read_edge_cosines"),
+			hull2D:                     mod.Get("box3d_wasm_hull2d"),
+			simplifyHull2D:             mod.Get("box3d_wasm_simplify_hull2d"),
 			meshGetHeader:              mod.Get("box3d_wasm_mesh_get_header"),
 			meshReadArrays:             mod.Get("box3d_wasm_mesh_read_arrays"),
 			shapeGetMeshHeader:         mod.Get("box3d_wasm_shape_get_mesh_header"),
@@ -108,6 +131,7 @@ func b3wasmCG() (*wasmExports, *wasmCGExports) {
 			meshBuildBoxAt:             mod.Get("box3d_wasm_mesh_build_box_at"),
 			meshBuildHollowBoxAt:       mod.Get("box3d_wasm_mesh_build_hollow_box_at"),
 			meshBuildPlatformAt:        mod.Get("box3d_wasm_mesh_build_platform_at"),
+			meshSourceAdjacency:        mod.Get("box3d_wasm_mesh_source_read_adjacency"),
 			hfGetHeader:                mod.Get("box3d_wasm_height_field_get_header"),
 			hfReadArrays:               mod.Get("box3d_wasm_height_field_read_arrays"),
 			shapeGetHFHeader:           mod.Get("box3d_wasm_shape_get_hf_header"),
@@ -128,6 +152,10 @@ func b3wasmCG() (*wasmExports, *wasmCGExports) {
 			compoundReadMeshArrays:     mod.Get("box3d_wasm_compound_read_mesh_arrays"),
 			compoundQueryAABB:          mod.Get("box3d_wasm_compound_query_aabb"),
 			createCompoundShape:        mod.Get("box3d_wasm_create_compound_shape"),
+
+			compoundReadMeshMaterialIndices: mod.Get("box3d_wasm_compound_read_mesh_material_indices"),
+			shapeCheckCompoundSlot:          mod.Get("box3d_wasm_shape_check_compound_slot"),
+			compoundGetBounds:               mod.Get("box3d_wasm_compound_get_bounds"),
 		}
 	})
 	return e, &wxCG
@@ -273,6 +301,30 @@ func wasmReadHullArrays(e *wasmExports, snap *HullSnapshot, vc, ec, fc int, invo
 	return true
 }
 
+// wasmReadHullEdgeCosines fills snap.EdgeCosines (one value per full edge) from the hull selected by
+// (kind, id, index).
+func wasmReadHullEdgeCosines(e *wasmExports, cg *wasmCGExports, snap *HullSnapshot, kind int, id uint64, index int32) bool {
+	n := len(snap.HalfEdges) / 2
+	if n == 0 {
+		return true
+	}
+	ptr := uint32(e.alloc.Invoke(n * 4).Int())
+	if ptr == 0 {
+		return false
+	}
+	defer e.free.Invoke(int(ptr))
+	hi, lo := splitU64(id)
+	got := cg.hullSourceEdgeCosines.Invoke(kind, hi, lo, int(index), int(ptr), n).Int()
+	if got < 0 {
+		return false
+	}
+	if got == n {
+		snap.EdgeCosines = make([]float32, n)
+		js.CopyBytesToGo(unsafe.Slice((*byte)(unsafe.Pointer(&snap.EdgeCosines[0])), n*4), e.memView(ptr, n*4))
+	}
+	return true
+}
+
 func backendHullSnapshot(slot int32) (HullSnapshot, bool) {
 	e, cg := b3wasmCG()
 	if cg.hullGetHeader.Invoke(int(slot)).Int() == 0 {
@@ -284,6 +336,9 @@ func backendHullSnapshot(slot int32) (HullSnapshot, bool) {
 		return cg.hullReadArrays.Invoke(int(slot), int(pPtr), int(vePtr), int(ePtr), int(fePtr), int(plPtr)).Int() != 0
 	})
 	if !ok {
+		return HullSnapshot{}, false
+	}
+	if !wasmReadHullEdgeCosines(e, cg, &snap, wasmGeomSourceAsset, uint64(uint32(slot)), 0) {
 		return HullSnapshot{}, false
 	}
 	return snap, true
@@ -308,6 +363,9 @@ func backendShapeHullSnapshot(packedShape uint64) (HullSnapshot, int32) {
 			return HullSnapshot{}, readSt
 		}
 		return HullSnapshot{}, wasmStatusInvalidGeometry
+	}
+	if !wasmReadHullEdgeCosines(e, cg, &snap, wasmGeomSourceShape, packedShape, 0) {
+		return HullSnapshot{}, wasmStatusInvalidID
 	}
 	return snap, wasmStatusOK
 }
@@ -361,6 +419,54 @@ func backendHullBuildConeAt(slot int32, height, radius1, radius2 float32, slices
 func backendHullBuildRockAt(slot int32, radius float32) bool {
 	_, cg := b3wasmCG()
 	return cg.hullBuildRockAt.Invoke(int(slot), float64(radius)).Int() != 0
+}
+
+func backendHullBuildComplexAt(slot int32, radius float32) bool {
+	_, cg := b3wasmCG()
+	return cg.hullBuildComplexAt.Invoke(int(slot), float64(radius)).Int() != 0
+}
+
+// backendHull2D returns the hull of pts. The input and the 2*len(pts) output share one transfer buffer.
+func backendHull2D(pts []Point2D, flags int32) ([]Point2D, bool) {
+	e, cg := b3wasmCG()
+	n := len(pts)
+	inBytes := n * 16
+	ptr := uint32(e.alloc.Invoke(3 * inBytes).Int())
+	if ptr == 0 {
+		return nil, false
+	}
+	defer e.free.Invoke(int(ptr))
+	js.CopyBytesToJS(e.memView(ptr, inBytes), unsafe.Slice((*byte)(unsafe.Pointer(&pts[0])), inBytes))
+	hullPtr := ptr + uint32(inBytes)
+	got := cg.hull2D.Invoke(int(ptr), n, int(hullPtr), 2*n, int(flags)).Int()
+	if got < 0 || got > 2*n {
+		return nil, false
+	}
+	out := make([]Point2D, got)
+	if got > 0 {
+		js.CopyBytesToGo(unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), got*16), e.memView(hullPtr, got*16))
+	}
+	return out, true
+}
+
+func backendSimplifyHull2D(hull []Point2D, target int32) ([]Point2D, bool) {
+	e, cg := b3wasmCG()
+	n := len(hull)
+	nBytes := n * 16
+	ptr := e.mallocBytes(unsafe.Slice((*byte)(unsafe.Pointer(&hull[0])), nBytes))
+	if ptr == 0 {
+		return nil, false
+	}
+	defer e.free.Invoke(int(ptr))
+	got := cg.simplifyHull2D.Invoke(int(ptr), n, int(target)).Int()
+	if got < 0 || got > n {
+		return nil, false
+	}
+	out := make([]Point2D, got)
+	if got > 0 {
+		js.CopyBytesToGo(unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), got*16), e.memView(ptr, got*16))
+	}
+	return out, true
 }
 
 // Mesh WASM backend
@@ -438,6 +544,36 @@ func wasmReadMeshArrays(e *wasmExports, snap *MeshSnapshot, nc, vc, tc int, invo
 	return true
 }
 
+// wasmReadMeshAdjacency fills snap.EdgeAngles and snap.VertexFlags when the mesh selected by
+// (kind, id, index) was built with edge identification.
+func wasmReadMeshAdjacency(e *wasmExports, cg *wasmCGExports, snap *MeshSnapshot, kind int, id uint64, index int32) bool {
+	aBytes := 3 * len(snap.Triangles)
+	fBytes := len(snap.Vertices)
+	hi, lo := splitU64(id)
+	if aBytes+fBytes == 0 {
+		return cg.meshSourceAdjacency.Invoke(kind, hi, lo, int(index), 0, 0, 0, 0).Int() >= 0
+	}
+	ptr := uint32(e.alloc.Invoke(aBytes + fBytes).Int())
+	if ptr == 0 {
+		return false
+	}
+	defer e.free.Invoke(int(ptr))
+	fPtr := ptr + uint32(aBytes)
+	mask := cg.meshSourceAdjacency.Invoke(kind, hi, lo, int(index), int(ptr), aBytes, int(fPtr), fBytes).Int()
+	if mask < 0 {
+		return false
+	}
+	if mask&1 != 0 && aBytes > 0 {
+		snap.EdgeAngles = make([]int8, aBytes)
+		js.CopyBytesToGo(unsafe.Slice((*byte)(unsafe.Pointer(&snap.EdgeAngles[0])), aBytes), e.memView(ptr, aBytes))
+	}
+	if mask&2 != 0 && fBytes > 0 {
+		snap.VertexFlags = make([]uint8, fBytes)
+		js.CopyBytesToGo(snap.VertexFlags, e.memView(fPtr, fBytes))
+	}
+	return true
+}
+
 func backendMeshSnapshot(slot int32) (MeshSnapshot, bool) {
 	e, cg := b3wasmCG()
 	if cg.meshGetHeader.Invoke(int(slot)).Int() == 0 {
@@ -449,6 +585,9 @@ func backendMeshSnapshot(slot int32) (MeshSnapshot, bool) {
 		return cg.meshReadArrays.Invoke(int(slot), int(nPtr), int(vPtr), int(tPtr), int(mPtr), int(fPtr)).Int() != 0
 	})
 	if !ok {
+		return MeshSnapshot{}, false
+	}
+	if !wasmReadMeshAdjacency(e, cg, &snap, wasmGeomSourceAsset, uint64(uint32(slot)), 0) {
 		return MeshSnapshot{}, false
 	}
 	return snap, true
@@ -474,6 +613,9 @@ func backendShapeMeshSnapshot(packedShape uint64) (MeshSnapshot, int32) {
 			return MeshSnapshot{}, readSt
 		}
 		return MeshSnapshot{}, wasmStatusInvalidGeometry
+	}
+	if !wasmReadMeshAdjacency(e, cg, &snap, wasmGeomSourceShape, packedShape, 0) {
+		return MeshSnapshot{}, wasmStatusInvalidID
 	}
 	return snap, wasmStatusOK
 }
@@ -525,6 +667,9 @@ func backendMeshBuildWithDegeneratesAt(slot int32, def MeshDef, outDegenerates [
 	}
 	if def.IdentifyEdges {
 		flags |= 4
+	}
+	if def.ClockWiseWinding {
+		flags |= 8
 	}
 	degCount := int32(cg.meshBuildWithDegeneratesAt.Invoke(
 		int(slot),
@@ -713,7 +858,8 @@ func backendCompoundBuildAt(
 ) int32 {
 	e, cg := b3wasmCG()
 
-	var cPtr, hPtr, mPtr, sPtr uint32
+	var cPtr, hPtr, mPtr, mmPtr, sPtr uint32
+	meshMaterialCount := 0
 	if len(caps) > 0 {
 		raw := make([]byte, len(caps)*72)
 		for i, c := range caps {
@@ -748,25 +894,41 @@ func backendCompoundBuildAt(
 		defer e.free.Invoke(int(hPtr))
 	}
 	if len(meshes) > 0 {
-		raw := make([]byte, len(meshes)*208)
+		// box3d_compound_mesh_def is 52 bytes; each child's materials are a run of the shared
+		// 40-byte box3d_surface_material array that follows in its own allocation.
+		for _, m := range meshes {
+			meshMaterialCount += len(m.mats)
+		}
+		raw := make([]byte, len(meshes)*52)
+		rawMats := make([]byte, meshMaterialCount*40)
+		matStart := 0
 		for i, m := range meshes {
-			off := i * 208
+			off := i * 52
 			binary.LittleEndian.PutUint32(raw[off+0:off+4], uint32(m.meshSlot))
-			binary.LittleEndian.PutUint32(raw[off+4:off+8], uint32(m.matCount))
+			binary.LittleEndian.PutUint32(raw[off+4:off+8], uint32(len(m.mats)))
 			wasmPutLocalTransformBytes(raw[off+8:off+36], m.xf)
 			binary.LittleEndian.PutUint32(raw[off+36:off+40], math.Float32bits(m.scale.X))
 			binary.LittleEndian.PutUint32(raw[off+40:off+44], math.Float32bits(m.scale.Y))
 			binary.LittleEndian.PutUint32(raw[off+44:off+48], math.Float32bits(m.scale.Z))
-			for j := int32(0); j < m.matCount && j < 4; j++ {
-				mOff := off + 48 + int(j)*40
-				wasmPutSurfaceMaterialBytes(raw[mOff:mOff+40], m.mats[j])
+			binary.LittleEndian.PutUint32(raw[off+48:off+52], uint32(matStart))
+			for j, mat := range m.mats {
+				mOff := (matStart + j) * 40
+				wasmPutSurfaceMaterialBytes(rawMats[mOff:mOff+40], mat)
 			}
+			matStart += len(m.mats)
 		}
 		mPtr = e.mallocBytes(raw)
 		if mPtr == 0 {
 			return wasmStatusInvalidGeometry
 		}
 		defer e.free.Invoke(int(mPtr))
+		if meshMaterialCount > 0 {
+			mmPtr = e.mallocBytes(rawMats)
+			if mmPtr == 0 {
+				return wasmStatusInvalidGeometry
+			}
+			defer e.free.Invoke(int(mmPtr))
+		}
 	}
 	if len(spheres) > 0 {
 		raw := make([]byte, len(spheres)*56)
@@ -790,6 +952,7 @@ func backendCompoundBuildAt(
 		int(cPtr), len(caps),
 		int(hPtr), len(hulls),
 		int(mPtr), len(meshes),
+		int(mmPtr), meshMaterialCount,
 		int(sPtr), len(spheres),
 	).Int())
 }
@@ -810,6 +973,15 @@ func backendCompoundGetStats(slot int32) (compoundStats, bool) {
 		materialCount:   getI32(24),
 		byteCount:       getI32(28),
 	}, true
+}
+
+func backendCompoundGetBounds(slot int32) (AABB, int32, bool) {
+	e, cg := b3wasmCG()
+	if cg.compoundGetBounds.Invoke(int(slot)).Int() == 0 {
+		return AABB{}, 0, false
+	}
+	e.readScratch(28)
+	return wasmReadAABBAt(0), getI32(24), true
 }
 
 func backendCompoundBytes(slot int32) ([]byte, bool) {
@@ -917,6 +1089,9 @@ func backendCompoundGetHull(slot, index int32) (CompoundHull, bool) {
 	if !ok {
 		return CompoundHull{}, false
 	}
+	if !wasmReadHullEdgeCosines(e, cg, &snap, wasmGeomSourceCompound, uint64(uint32(slot)), index) {
+		return CompoundHull{}, false
+	}
 	return CompoundHull{
 		Hull:          snap,
 		Transform:     xf,
@@ -929,19 +1104,40 @@ func backendCompoundGetMesh(slot, index int32) (CompoundMesh, bool) {
 	if cg.compoundGetMeshInfo.Invoke(int(slot), int(index)).Int() == 0 {
 		return CompoundMesh{}, false
 	}
-	e.readScratch(108)
+	// Scratch layout: transform [0,28), scale [28,40), materialCount [40,44), mesh header [44,96).
+	e.readScratch(96)
 	xf := wasmReadLocalTransformAt(0)
 	scale := wasmReadVec3At(28)
-	var mi [MaxCompoundMeshMaterials]int
-	for i := 0; i < MaxCompoundMeshMaterials; i++ {
-		mi[i] = int(getI32(40 + i*4))
+	matCount := int(getI32(40))
+	if matCount < 0 {
+		return CompoundMesh{}, false
 	}
-	snap, nc, vc, tc := wasmDecodeMeshHeaderAt(56, scale)
+	snap, nc, vc, tc := wasmDecodeMeshHeaderAt(44, scale)
 	ok := wasmReadMeshArrays(e, &snap, nc, vc, tc, func(nPtr, vPtr, tPtr, mPtr, fPtr uint32) bool {
 		return cg.compoundReadMeshArrays.Invoke(int(slot), int(index), int(nPtr), int(vPtr), int(tPtr), int(mPtr), int(fPtr)).Int() != 0
 	})
 	if !ok {
 		return CompoundMesh{}, false
+	}
+	if !wasmReadMeshAdjacency(e, cg, &snap, wasmGeomSourceCompound, uint64(uint32(slot)), index) {
+		return CompoundMesh{}, false
+	}
+	var mi []int
+	if matCount > 0 {
+		ptr := uint32(e.alloc.Invoke(matCount * 4).Int())
+		if ptr == 0 {
+			return CompoundMesh{}, false
+		}
+		defer e.free.Invoke(int(ptr))
+		if cg.compoundReadMeshMaterialIndices.Invoke(int(slot), int(index), int(ptr), matCount).Int() != matCount {
+			return CompoundMesh{}, false
+		}
+		raw := make([]byte, matCount*4)
+		js.CopyBytesToGo(raw, e.memView(ptr, matCount*4))
+		mi = make([]int, matCount)
+		for i := range mi {
+			mi[i] = int(int32(binary.LittleEndian.Uint32(raw[i*4 : i*4+4])))
+		}
 	}
 	return CompoundMesh{
 		Mesh:            snap,
@@ -970,4 +1166,10 @@ func backendCreateCompoundShape(packedBody uint64, def ShapeDef, compoundSlot in
 		return getU64(0), wasmStatusOK
 	}
 	return 0, st
+}
+
+func backendShapeCheckCompoundSlot(packedShape uint64, compoundSlot int32) int32 {
+	_, cg := b3wasmCG()
+	hi, lo := splitU64(packedShape)
+	return int32(cg.shapeCheckCompoundSlot.Invoke(hi, lo, int(compoundSlot)).Int())
 }

@@ -256,6 +256,40 @@ bool box3d_shape_compute_mass_data(uint64_t packedShapeId, box3d_mass_data* out)
 int32_t box3d_shape_get_closest_point(uint64_t packedShapeId, float tx, float ty, float tz, box3d_vec3* out);
 bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz, float drag, float lift, bool wake);
 
+// Additions bound after the port to Box3D main (post-v0.1.0 API)
+typedef struct box3d_step_task {
+	uint64_t fn;
+	uint64_t context;
+	int32_t type;
+	int32_t deferred;
+} box3d_step_task;
+
+_Static_assert(sizeof(box3d_step_task) == 24, "box3d_step_task size mismatch");
+
+#define BOX3D_MAX_STEP_TASKS 40
+
+int32_t box3d_get_max_manifold_points(void);
+bool box3d_is_avx2_available(void);
+bool box3d_world_set_restitution_iterations(uint32_t packedWorldId, int32_t iterations);
+bool box3d_world_get_restitution_iterations(uint32_t packedWorldId, int32_t* out);
+bool box3d_world_enable_restitution_propagation(uint32_t packedWorldId, bool flag);
+bool box3d_world_is_restitution_propagation_enabled(uint32_t packedWorldId, bool* out);
+bool box3d_world_set_isotropic_inertia_tolerance(uint32_t packedWorldId, float tolerance);
+bool box3d_world_get_isotropic_inertia_tolerance(uint32_t packedWorldId, float* out);
+bool box3d_world_enable_sse2_fallback(uint32_t packedWorldId, bool flag);
+int32_t box3d_world_begin_step(uint32_t packedWorldId, float dt, int32_t substeps, box3d_step_task* out, int32_t cap, int32_t* outCount, int32_t* outJoinCount);
+int32_t box3d_world_continue_step(uint32_t packedWorldId, box3d_step_task* out, int32_t cap, int32_t* outCount, int32_t* outJoinCount);
+bool box3d_body_set_safety_factor(uint64_t packedBodyId, float safetyFactor);
+bool box3d_body_get_safety_factor(uint64_t packedBodyId, float* out);
+bool box3d_body_allow_fast_rotation(uint64_t packedBodyId, bool flag);
+bool box3d_body_is_fast_rotation_allowed(uint64_t packedBodyId, bool* out);
+bool box3d_body_get_min_extent(uint64_t packedBodyId, float* out);
+bool box3d_body_get_max_extent(uint64_t packedBodyId, box3d_vec3* out);
+bool box3d_body_get_max_extent_origin(uint64_t packedBodyId, box3d_vec3* out);
+bool box3d_shape_set_name(uint64_t packedShapeId, const char* name);
+bool box3d_shape_get_name(uint64_t packedShapeId, char* out, int32_t cap);
+int32_t box3d_shape_apply_buoyancy(uint64_t packedShapeId, float nx, float ny, float nz, box3d_pos_scalar px, box3d_pos_scalar py, box3d_pos_scalar pz, float density, float vx, float vy, float vz, float linearDrag, float angularDrag, bool wake);
+
 #include "bridge_compound_geom.h"
 #include "bridge_queries_collision.h"
 #include "bridge_joints.h"

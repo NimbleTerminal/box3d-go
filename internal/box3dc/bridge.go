@@ -99,17 +99,21 @@ type ContactTouchEvent struct {
 	Contact ContactHandle
 }
 
-// ContactHitEvent matches C.box3d_contact_hit_event byte-for-byte (80 bytes in float32 mode).
+// ContactHitEvent matches C.box3d_contact_hit_event byte-for-byte (128 bytes in float32 mode).
 type ContactHitEvent struct {
-	ShapeA                 ShapeHandle
-	ShapeB                 ShapeHandle
-	Contact                ContactHandle
-	PointX, PointY, PointZ PosScalar
-	NormalX, NormalY       float32
-	NormalZ                float32
-	ApproachSpeed          float32
-	UserMaterialIDA        uint64
-	UserMaterialIDB        uint64
+	ShapeA                       ShapeHandle
+	ShapeB                       ShapeHandle
+	Contact                      ContactHandle
+	PointX, PointY, PointZ       PosScalar
+	NormalX, NormalY             float32
+	NormalZ                      float32
+	ApproachSpeed                float32
+	LinVelAX, LinVelAY, LinVelAZ float32
+	AngVelAX, AngVelAY, AngVelAZ float32
+	LinVelBX, LinVelBY, LinVelBZ float32
+	AngVelBX, AngVelBY, AngVelBZ float32
+	UserMaterialIDA              uint64
+	UserMaterialIDB              uint64
 }
 
 // ManifoldPoint matches C.box3d_manifold_point byte-for-byte (56 bytes).
@@ -124,7 +128,9 @@ type ManifoldPoint struct {
 	FeatureID          uint32
 	TriangleIndex      int32
 	Persisted          bool
-	Pad                [3]byte
+	TriangleFeature    uint8
+	MeshFlags          uint8
+	Pad                uint8
 }
 
 // Manifold matches C.box3d_manifold byte-for-byte (268 bytes).
@@ -299,6 +305,8 @@ type WorldDef struct {
 	ContactDampingRatio          float32
 	ContactSpeed                 float32
 	MaximumLinearSpeed           float32
+	IsotropicInertiaTolerance    float32
+	RestitutionIterations        int32
 	WorkerCount                  uint32
 	ExpectedWorld0               int32
 	StaticShapeCap               int32
@@ -308,6 +316,7 @@ type WorldDef struct {
 	ContactCap                   int32
 	EnableSleep                  bool
 	EnableContinuous             bool
+	EnableRestitutionPropagation bool
 	HasFrictionCallback          bool
 	HasRestitutionCallback       bool
 	HasTaskCallbacks             bool
@@ -324,6 +333,7 @@ type BodyDef struct {
 	AngularDamping            float32
 	GravityScale              float32
 	SleepThreshold            float32
+	SafetyFactor              float32
 	FixedRotation             bool
 	EnableSleep               bool
 	IsAwake                   bool
@@ -353,6 +363,7 @@ type ShapeDef struct {
 	EnablePreSolveEvents                  bool
 	InvokeContactCreation                 bool
 	UpdateBodyMass                        bool
+	EnableSpeculativeContact              bool
 	Materials                             []SurfaceMaterial
 }
 
@@ -395,28 +406,31 @@ func MinBoxHalfExtent() float32 {
 
 func CreateWorld(d WorldDef) uint32 {
 	cdef := C.box3d_world_def{
-		gravityX:               C.float(d.GravityX),
-		gravityY:               C.float(d.GravityY),
-		gravityZ:               C.float(d.GravityZ),
-		restitutionThreshold:   C.float(d.RestitutionThreshold),
-		hitEventThreshold:      C.float(d.HitEventThreshold),
-		contactHertz:           C.float(d.ContactHertz),
-		contactDampingRatio:    C.float(d.ContactDampingRatio),
-		contactSpeed:           C.float(d.ContactSpeed),
-		maximumLinearSpeed:     C.float(d.MaximumLinearSpeed),
-		workerCount:            C.uint32_t(d.WorkerCount),
-		expectedWorld0:         C.int32_t(d.ExpectedWorld0),
-		staticShapeCap:         C.int32_t(d.StaticShapeCap),
-		dynamicShapeCap:        C.int32_t(d.DynamicShapeCap),
-		staticBodyCap:          C.int32_t(d.StaticBodyCap),
-		dynamicBodyCap:         C.int32_t(d.DynamicBodyCap),
-		contactCap:             C.int32_t(d.ContactCap),
-		enableSleep:            C.bool(d.EnableSleep),
-		enableContinuous:       C.bool(d.EnableContinuous),
-		hasFrictionCallback:    C.bool(d.HasFrictionCallback),
-		hasRestitutionCallback: C.bool(d.HasRestitutionCallback),
-		hasTaskCallbacks:       C.bool(d.HasTaskCallbacks),
-		hasDebugShapeCallbacks: C.bool(d.HasDebugShapeCallbacks),
+		gravityX:                     C.float(d.GravityX),
+		gravityY:                     C.float(d.GravityY),
+		gravityZ:                     C.float(d.GravityZ),
+		restitutionThreshold:         C.float(d.RestitutionThreshold),
+		hitEventThreshold:            C.float(d.HitEventThreshold),
+		contactHertz:                 C.float(d.ContactHertz),
+		contactDampingRatio:          C.float(d.ContactDampingRatio),
+		contactSpeed:                 C.float(d.ContactSpeed),
+		maximumLinearSpeed:           C.float(d.MaximumLinearSpeed),
+		isotropicInertiaTolerance:    C.float(d.IsotropicInertiaTolerance),
+		restitutionIterations:        C.int32_t(d.RestitutionIterations),
+		workerCount:                  C.uint32_t(d.WorkerCount),
+		expectedWorld0:               C.int32_t(d.ExpectedWorld0),
+		staticShapeCap:               C.int32_t(d.StaticShapeCap),
+		dynamicShapeCap:              C.int32_t(d.DynamicShapeCap),
+		staticBodyCap:                C.int32_t(d.StaticBodyCap),
+		dynamicBodyCap:               C.int32_t(d.DynamicBodyCap),
+		contactCap:                   C.int32_t(d.ContactCap),
+		enableSleep:                  C.bool(d.EnableSleep),
+		enableContinuous:             C.bool(d.EnableContinuous),
+		enableRestitutionPropagation: C.bool(d.EnableRestitutionPropagation),
+		hasFrictionCallback:          C.bool(d.HasFrictionCallback),
+		hasRestitutionCallback:       C.bool(d.HasRestitutionCallback),
+		hasTaskCallbacks:             C.bool(d.HasTaskCallbacks),
+		hasDebugShapeCallbacks:       C.bool(d.HasDebugShapeCallbacks),
 	}
 	return uint32(C.box3d_create_world(&cdef))
 }
@@ -522,6 +536,7 @@ func CreateBody(packedWorld uint32, d BodyDef) uint64 {
 		angularDamping:         C.float(d.AngularDamping),
 		gravityScale:           C.float(d.GravityScale),
 		sleepThreshold:         C.float(d.SleepThreshold),
+		safetyFactor:           C.float(d.SafetyFactor),
 		fixedRotation:          C.bool(d.FixedRotation),
 		enableSleep:            C.bool(d.EnableSleep),
 		isAwake:                C.bool(d.IsAwake),
@@ -684,27 +699,28 @@ func toCShapeDef(d ShapeDef) (C.box3d_shape_def, *C.box3d_surface_material, C.in
 		matPtr = (*C.box3d_surface_material)(unsafe.Pointer(&d.Materials[0]))
 	}
 	return C.box3d_shape_def{
-		friction:              C.float(d.Friction),
-		restitution:           C.float(d.Restitution),
-		rollingResistance:     C.float(d.RollingResistance),
-		tangentVelX:           C.float(d.TangentVelX),
-		tangentVelY:           C.float(d.TangentVelY),
-		tangentVelZ:           C.float(d.TangentVelZ),
-		userMaterialId:        C.uint64_t(d.UserMaterialID),
-		customColor:           C.uint32_t(d.CustomColor),
-		density:               C.float(d.Density),
-		explosionScale:        C.float(d.ExplosionScale),
-		categoryBits:          C.uint64_t(d.CategoryBits),
-		maskBits:              C.uint64_t(d.MaskBits),
-		groupIndex:            C.int32_t(d.GroupIndex),
-		isSensor:              C.bool(d.IsSensor),
-		enableSensorEvents:    C.bool(d.EnableSensorEvents),
-		enableContactEvents:   C.bool(d.EnableContactEvents),
-		enableHitEvents:       C.bool(d.EnableHitEvents),
-		enableCustomFiltering: C.bool(d.EnableCustomFiltering),
-		enablePreSolveEvents:  C.bool(d.EnablePreSolveEvents),
-		invokeContactCreation: C.bool(d.InvokeContactCreation),
-		updateBodyMass:        C.bool(d.UpdateBodyMass),
+		friction:                 C.float(d.Friction),
+		restitution:              C.float(d.Restitution),
+		rollingResistance:        C.float(d.RollingResistance),
+		tangentVelX:              C.float(d.TangentVelX),
+		tangentVelY:              C.float(d.TangentVelY),
+		tangentVelZ:              C.float(d.TangentVelZ),
+		userMaterialId:           C.uint64_t(d.UserMaterialID),
+		customColor:              C.uint32_t(d.CustomColor),
+		density:                  C.float(d.Density),
+		explosionScale:           C.float(d.ExplosionScale),
+		categoryBits:             C.uint64_t(d.CategoryBits),
+		maskBits:                 C.uint64_t(d.MaskBits),
+		groupIndex:               C.int32_t(d.GroupIndex),
+		isSensor:                 C.bool(d.IsSensor),
+		enableSensorEvents:       C.bool(d.EnableSensorEvents),
+		enableContactEvents:      C.bool(d.EnableContactEvents),
+		enableHitEvents:          C.bool(d.EnableHitEvents),
+		enableCustomFiltering:    C.bool(d.EnableCustomFiltering),
+		enablePreSolveEvents:     C.bool(d.EnablePreSolveEvents),
+		invokeContactCreation:    C.bool(d.InvokeContactCreation),
+		updateBodyMass:           C.bool(d.UpdateBodyMass),
+		enableSpeculativeContact: C.bool(d.EnableSpeculativeContact),
 	}, matPtr, C.int32_t(len(d.Materials))
 }
 
@@ -855,6 +871,7 @@ func MeshBuildAt(
 	weldVertices bool,
 	useMedianSplit bool,
 	identifyEdges bool,
+	clockWiseWinding bool,
 ) bool {
 	if len(vertices) < 3 || len(indices) < 3 || len(indices)%3 != 0 {
 		return false
@@ -874,6 +891,7 @@ func MeshBuildAt(
 		C.bool(weldVertices),
 		C.bool(useMedianSplit),
 		C.bool(identifyEdges),
+		C.bool(clockWiseWinding),
 	))
 }
 

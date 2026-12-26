@@ -112,6 +112,7 @@ static box3d_shape_def box3d_read_shape_def(void) {
 	d.enablePreSolveEvents = g_wasm_scratch[63] != 0;
 	d.customColor = box3d_read_u32(64);
 	d.explosionScale = box3d_read_f32(68);
+	d.enableSpeculativeContact = g_wasm_scratch[72] != 0;
 	return d;
 }
 
@@ -189,6 +190,9 @@ uint32_t box3d_wasm_create_world(void) {
 	def.staticBodyCap = box3d_read_i32(60);
 	def.dynamicBodyCap = box3d_read_i32(64);
 	def.contactCap = box3d_read_i32(68);
+	def.enableRestitutionPropagation = g_wasm_scratch[46] != 0;
+	def.isotropicInertiaTolerance = box3d_read_f32(72);
+	def.restitutionIterations = box3d_read_i32(76);
 	return box3d_create_world(&def);
 }
 
@@ -300,6 +304,7 @@ int32_t box3d_wasm_create_body(uint32_t packedWorldId) {
 	def.isEnabled = g_wasm_scratch[97] != 0;
 	def.allowFastRotation = g_wasm_scratch[98] != 0;
 	def.enableContactRecycling = g_wasm_scratch[99] != 0;
+	def.safetyFactor = box3d_read_f32(100);
 
 	uint64_t packed = box3d_create_body(packedWorldId, &def);
 	if (packed == 0) {
@@ -552,7 +557,8 @@ int32_t box3d_wasm_mesh_build_at(int32_t slot, const box3d_vec3* vertices, int32
 	bool weldVertices = (flags & 1) != 0;
 	bool useMedianSplit = (flags & 2) != 0;
 	bool identifyEdges = (flags & 4) != 0;
-	return box3d_mesh_build_at(slot, vertices, vertexCount, indices, triangleCount, materialIndices, weldTolerance, weldVertices, useMedianSplit, identifyEdges) ? 1 : 0;
+	bool clockWiseWinding = (flags & 8) != 0;
+	return box3d_mesh_build_at(slot, vertices, vertexCount, indices, triangleCount, materialIndices, weldTolerance, weldVertices, useMedianSplit, identifyEdges, clockWiseWinding) ? 1 : 0;
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_mesh_free_at")

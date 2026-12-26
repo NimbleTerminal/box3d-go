@@ -111,17 +111,18 @@ func backendCreatePrismaticJoint(packedWorld uint32, def PrismaticJointDef) (uin
 
 func backendCreateRevoluteJoint(packedWorld uint32, def RevoluteJointDef) (uint64, int32) {
 	return box3dc.CreateRevoluteJoint(packedWorld, box3dc.RevoluteJointDef{
-		Base:           toCJointBaseDef(def.Base),
-		TargetAngle:    def.TargetAngle,
-		Hertz:          def.Hertz,
-		DampingRatio:   def.DampingRatio,
-		LowerAngle:     def.LowerAngle,
-		UpperAngle:     def.UpperAngle,
-		MaxMotorTorque: def.MaxMotorTorque,
-		MotorSpeed:     def.MotorSpeed,
-		EnableSpring:   boolI32(def.EnableSpring),
-		EnableLimit:    boolI32(def.EnableLimit),
-		EnableMotor:    boolI32(def.EnableMotor),
+		Base:            toCJointBaseDef(def.Base),
+		TargetAngle:     def.TargetAngle,
+		Hertz:           def.Hertz,
+		DampingRatio:    def.DampingRatio,
+		LowerAngle:      def.LowerAngle,
+		UpperAngle:      def.UpperAngle,
+		MaxMotorTorque:  def.MaxMotorTorque,
+		MotorSpeed:      def.MotorSpeed,
+		EnableSpring:    boolI32(def.EnableSpring),
+		EnableLimit:     boolI32(def.EnableLimit),
+		EnableMotor:     boolI32(def.EnableMotor),
+		MaxSpringTorque: def.MaxSpringTorque,
 	})
 }
 
@@ -189,6 +190,64 @@ func backendCreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (u
 		LockLinearZ:   boolI32(def.LockLinearZ),
 		LockAngularXY: boolI32(def.LockAngularXY),
 	})
+}
+
+func backendCreateMoverJoint(packedWorld uint32, def MoverJointDef) (uint64, int32) {
+	return box3dc.CreateMoverJoint(packedWorld, box3dc.MoverJointDef{
+		Base:     toCJointBaseDef(def.Base),
+		LinVelX:  def.LinearVelocity.X,
+		LinVelY:  def.LinearVelocity.Y,
+		LinVelZ:  def.LinearVelocity.Z,
+		MaxForce: def.MaxForce,
+	})
+}
+
+func backendCreatePogoJoint(packedWorld uint32, def PogoJointDef) (uint64, int32) {
+	return box3dc.CreatePogoJoint(packedWorld, box3dc.PogoJointDef{
+		Base:                toCJointBaseDef(def.Base),
+		NormalX:             def.Normal.X,
+		NormalY:             def.Normal.Y,
+		NormalZ:             def.Normal.Z,
+		Hertz:               def.Hertz,
+		DampingRatio:        def.DampingRatio,
+		RestLength:          def.RestLength,
+		MaxTensionForce:     def.MaxTensionForce,
+		MaxCompressionForce: def.MaxCompressionForce,
+		Impulse:             def.Impulse,
+		Velocity:            def.Velocity,
+	})
+}
+
+func backendCreateTireJoint(packedWorld uint32, def TireJointDef) (uint64, int32) {
+	return box3dc.CreateTireJoint(packedWorld, box3dc.TireJointDef{
+		Base:                   toCJointBaseDef(def.Base),
+		NormalX:                def.Normal.X,
+		NormalY:                def.Normal.Y,
+		NormalZ:                def.Normal.Z,
+		Radius:                 def.Radius,
+		HalfWidth:              def.HalfWidth,
+		MaxSuspensionLength:    def.MaxSuspensionLength,
+		RestLength:             def.RestLength,
+		SuspensionHertz:        def.SuspensionHertz,
+		SuspensionDampingRatio: def.SuspensionDampingRatio,
+		BumpDampingRatio:       def.BumpDampingRatio,
+		MaxSuspensionForce:     def.MaxSuspensionForce,
+		BumpStopHertz:          def.BumpStopHertz,
+		BumpStopDampingRatio:   def.BumpStopDampingRatio,
+		LateralFriction:        def.LateralFriction,
+		RollingFriction:        def.RollingFriction,
+		RollingResistance:      def.RollingResistance,
+		BrakeForce:             def.BrakeForce,
+		TireForceHeight:        def.TireForceHeight,
+		SuspensionImpulse:      def.SuspensionImpulse,
+		StopImpulse:            def.StopImpulse,
+		LateralImpulse:         def.LateralImpulse,
+		RollingImpulse:         def.RollingImpulse,
+	})
+}
+
+func backendJointTireSetContact(packedJoint uint64, localPointA, normal Vec3) int32 {
+	return box3dc.JointTireSetContact(packedJoint, localPointA.X, localPointA.Y, localPointA.Z, normal.X, normal.Y, normal.Z)
 }
 
 func backendDestroyJoint(packedJoint uint64, wakeAttached bool) bool {

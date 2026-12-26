@@ -119,46 +119,46 @@ func backendWorldCastRayClosestEx(w World, origin Pos, translation Vec3, filter 
 	}, nil
 }
 
-func backendWorldOverlapAABB(packedWorld uint32, aabb AABB, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldOverlapAABB(packedWorld uint32, aabb AABB, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	st, ok := box3dc.WorldOverlapAABB(
 		packedWorld,
 		*(*box3dc.AABB)(unsafe.Pointer(&aabb)),
 		filter.CategoryBits, filter.MaskBits, filter.ID, filter.Name,
-		callSlot,
+		callSlot, staticOnly,
 	)
 	return fromCTreeStats(st), ok
 }
 
-func backendWorldOverlapShape(packedWorld uint32, origin Pos, proxy ShapeProxy, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldOverlapShape(packedWorld uint32, origin Pos, proxy ShapeProxy, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	st, ok := box3dc.WorldOverlapShape(
 		packedWorld,
 		box3dc.PosScalar(origin.X), box3dc.PosScalar(origin.Y), box3dc.PosScalar(origin.Z),
 		cVec3Slice(proxy.Points), proxy.Radius,
 		filter.CategoryBits, filter.MaskBits, filter.ID, filter.Name,
-		callSlot,
+		callSlot, staticOnly,
 	)
 	return fromCTreeStats(st), ok
 }
 
-func backendWorldCastRay(packedWorld uint32, origin Pos, translation Vec3, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldCastRay(packedWorld uint32, origin Pos, translation Vec3, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	st, ok := box3dc.WorldCastRay(
 		packedWorld,
 		box3dc.PosScalar(origin.X), box3dc.PosScalar(origin.Y), box3dc.PosScalar(origin.Z),
 		translation.X, translation.Y, translation.Z,
 		filter.CategoryBits, filter.MaskBits, filter.ID, filter.Name,
-		callSlot,
+		callSlot, staticOnly,
 	)
 	return fromCTreeStats(st), ok
 }
 
-func backendWorldCastShape(packedWorld uint32, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, callSlot int32) (TreeStats, bool) {
+func backendWorldCastShape(packedWorld uint32, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	st, ok := box3dc.WorldCastShape(
 		packedWorld,
 		box3dc.PosScalar(origin.X), box3dc.PosScalar(origin.Y), box3dc.PosScalar(origin.Z),
 		cVec3Slice(proxy.Points), proxy.Radius,
 		translation.X, translation.Y, translation.Z,
 		filter.CategoryBits, filter.MaskBits, filter.ID, filter.Name,
-		callSlot,
+		callSlot, staticOnly,
 	)
 	return fromCTreeStats(st), ok
 }
@@ -258,11 +258,40 @@ func backendBodyCollideMover(b Body, dst []BodyPlaneResult, origin Pos, mover Ca
 					Normal: *(*Vec3)(unsafe.Pointer(&raw[i].Normal)),
 					Offset: raw[i].Offset,
 				},
-				Point: *(*Vec3)(unsafe.Pointer(&raw[i].Point)),
+				Point:         *(*Vec3)(unsafe.Pointer(&raw[i].Point)),
+				TriangleIndex: raw[i].TriangleIndex,
+				ChildIndex:    raw[i].ChildIndex,
+				MaterialIndex: raw[i].MaterialIndex,
 			},
 		})
 	}
 	return out, nil
+}
+
+func backendBodyTimeOfImpactMover(b Body, origin Pos, mover Capsule, translation Vec3, filter QueryFilter, bodyXf1, bodyXf2 Transform) (BodyTOIResult, error) {
+	r, ok := box3dc.BodyTimeOfImpactMover(
+		b.packed(),
+		box3dc.PosScalar(origin.X), box3dc.PosScalar(origin.Y), box3dc.PosScalar(origin.Z),
+		mover.Center1.X, mover.Center1.Y, mover.Center1.Z,
+		mover.Center2.X, mover.Center2.Y, mover.Center2.Z, mover.Radius,
+		translation.X, translation.Y, translation.Z,
+		filter.CategoryBits, filter.MaskBits, filter.ID, filter.Name,
+		*(*box3dc.Transform)(unsafe.Pointer(&bodyXf1)),
+		*(*box3dc.Transform)(unsafe.Pointer(&bodyXf2)),
+	)
+	if !ok {
+		return BodyTOIResult{}, ErrInvalidBody
+	}
+	if r.PackedShapeID == 0 {
+		return BodyTOIResult{Fraction: 1}, nil
+	}
+	return BodyTOIResult{
+		Hit:      true,
+		Shape:    makeShape(r.PackedShapeID, b.worldGen),
+		Point:    Pos{X: PosScalar(r.PX), Y: PosScalar(r.PY), Z: PosScalar(r.PZ)},
+		Normal:   *(*Vec3)(unsafe.Pointer(&r.Normal)),
+		Fraction: r.Fraction,
+	}, nil
 }
 
 // DynamicTree CGo backend
@@ -668,4 +697,39 @@ func backendCollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculat
 		return LocalManifold{}, false
 	}
 	return fromCLocalManifold(m), true
+}
+
+// backendCollideMeshAndHull returns up to maxManifolds manifolds, or ok == false for a bad slot.
+func backendCollideMeshAndHull(meshSlotA int32, scale Vec3, hullSlotB int32, xf LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, bool) {
+	var raw [box3dc.MaxMeshManifolds]box3dc.Manifold
+	n := box3dc.CollideMeshAndHull(
+		meshSlotA, scale.X, scale.Y, scale.Z, hullSlotB,
+		*(*box3dc.LocalTransform)(unsafe.Pointer(&xf)),
+		enableSpeculative, handleGhosts, raw[:maxManifolds],
+	)
+	return fromCMeshManifolds(raw[:], n)
+}
+
+// backendCollideMeshAndSphere returns up to maxManifolds manifolds, or ok == false for a bad slot.
+func backendCollideMeshAndSphere(meshSlotA int32, scale Vec3, sphereB Sphere, xf LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, bool) {
+	var raw [box3dc.MaxMeshManifolds]box3dc.Manifold
+	n := box3dc.CollideMeshAndSphere(
+		meshSlotA, scale.X, scale.Y, scale.Z,
+		sphereB.Center.X, sphereB.Center.Y, sphereB.Center.Z, sphereB.Radius,
+		*(*box3dc.LocalTransform)(unsafe.Pointer(&xf)),
+		enableSpeculative, handleGhosts, raw[:maxManifolds],
+	)
+	return fromCMeshManifolds(raw[:], n)
+}
+
+func fromCMeshManifolds(raw []box3dc.Manifold, n int32) ([]Manifold, bool) {
+	if n < 0 {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	out := make([]Manifold, n)
+	copy(out, unsafe.Slice((*Manifold)(unsafe.Pointer(&raw[0])), int(n)))
+	return out, true
 }

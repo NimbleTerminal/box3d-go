@@ -70,6 +70,8 @@ var (
 	_ [unsafe.Offsetof(ContactHitEvent{}.Point) - unsafe.Offsetof(box3dc.ContactHitEvent{}.PointX)]byte
 	_ [unsafe.Offsetof(ContactHitEvent{}.Normal) - unsafe.Offsetof(box3dc.ContactHitEvent{}.NormalX)]byte
 	_ [unsafe.Offsetof(ContactHitEvent{}.ApproachSpeed) - unsafe.Offsetof(box3dc.ContactHitEvent{}.ApproachSpeed)]byte
+	_ [unsafe.Offsetof(ContactHitEvent{}.LinearVelocityA) - unsafe.Offsetof(box3dc.ContactHitEvent{}.LinVelAX)]byte
+	_ [unsafe.Offsetof(ContactHitEvent{}.AngularVelocityB) - unsafe.Offsetof(box3dc.ContactHitEvent{}.AngVelBX)]byte
 	_ [unsafe.Offsetof(ContactHitEvent{}.UserMaterialIDA) - unsafe.Offsetof(box3dc.ContactHitEvent{}.UserMaterialIDA)]byte
 	_ [unsafe.Offsetof(ContactHitEvent{}.UserMaterialIDB) - unsafe.Offsetof(box3dc.ContactHitEvent{}.UserMaterialIDB)]byte
 
@@ -122,28 +124,31 @@ func NewWorld(def WorldDef) (World, error) {
 		return World{}, ErrWorldLimitReached
 	}
 	cdef := box3dc.WorldDef{
-		GravityX:               def.Gravity.X,
-		GravityY:               def.Gravity.Y,
-		GravityZ:               def.Gravity.Z,
-		RestitutionThreshold:   def.RestitutionThreshold,
-		HitEventThreshold:      def.HitEventThreshold,
-		ContactHertz:           def.ContactHertz,
-		ContactDampingRatio:    def.ContactDampingRatio,
-		ContactSpeed:           def.ContactSpeed,
-		MaximumLinearSpeed:     def.MaximumLinearSpeed,
-		WorkerCount:            workers,
-		ExpectedWorld0:         expectedW0,
-		StaticShapeCap:         int32(def.Capacity.StaticShapeCount),
-		DynamicShapeCap:        int32(def.Capacity.DynamicShapeCount),
-		StaticBodyCap:          int32(def.Capacity.StaticBodyCount),
-		DynamicBodyCap:         int32(def.Capacity.DynamicBodyCount),
-		ContactCap:             int32(def.Capacity.ContactCount),
-		EnableSleep:            def.EnableSleep,
-		EnableContinuous:       def.EnableContinuous,
-		HasFrictionCallback:    def.FrictionCallback != nil,
-		HasRestitutionCallback: def.RestitutionCallback != nil,
-		HasTaskCallbacks:       def.EnqueueTask != nil,
-		HasDebugShapeCallbacks: def.CreateDebugShape != nil || def.DestroyDebugShape != nil,
+		GravityX:                     def.Gravity.X,
+		GravityY:                     def.Gravity.Y,
+		GravityZ:                     def.Gravity.Z,
+		RestitutionThreshold:         def.RestitutionThreshold,
+		HitEventThreshold:            def.HitEventThreshold,
+		ContactHertz:                 def.ContactHertz,
+		ContactDampingRatio:          def.ContactDampingRatio,
+		ContactSpeed:                 def.ContactSpeed,
+		MaximumLinearSpeed:           def.MaximumLinearSpeed,
+		IsotropicInertiaTolerance:    def.IsotropicInertiaTolerance,
+		RestitutionIterations:        int32(def.RestitutionIterations),
+		EnableRestitutionPropagation: def.EnableRestitutionPropagation,
+		WorkerCount:                  workers,
+		ExpectedWorld0:               expectedW0,
+		StaticShapeCap:               int32(def.Capacity.StaticShapeCount),
+		DynamicShapeCap:              int32(def.Capacity.DynamicShapeCount),
+		StaticBodyCap:                int32(def.Capacity.StaticBodyCount),
+		DynamicBodyCap:               int32(def.Capacity.DynamicBodyCount),
+		ContactCap:                   int32(def.Capacity.ContactCount),
+		EnableSleep:                  def.EnableSleep,
+		EnableContinuous:             def.EnableContinuous,
+		HasFrictionCallback:          def.FrictionCallback != nil,
+		HasRestitutionCallback:       def.RestitutionCallback != nil,
+		HasTaskCallbacks:             def.EnqueueTask != nil,
+		HasDebugShapeCallbacks:       def.CreateDebugShape != nil || def.DestroyDebugShape != nil,
 	}
 
 	packed := box3dc.CreateWorld(cdef)
@@ -192,7 +197,7 @@ func (w World) Step(dt float32, substeps int) error {
 		return ErrInvalidWorld
 	}
 	w0 := w.index1 - 1
-	if isWorldMutationLocked(w0) {
+	if isWorldStepBlocked(w0) {
 		return ErrWorldLocked
 	}
 	if err := validateStep(dt, substeps); err != nil {
@@ -340,6 +345,7 @@ func (w World) CreateBody(def BodyDef) (Body, error) {
 		AngularDamping:         def.AngularDamping,
 		GravityScale:           def.GravityScale,
 		SleepThreshold:         def.SleepThreshold,
+		SafetyFactor:           def.SafetyFactor,
 		FixedRotation:          def.FixedRotation,
 		EnableSleep:            def.EnableSleep,
 		IsAwake:                def.IsAwake,
@@ -701,28 +707,29 @@ func toCShapeDef(d ShapeDef) box3dc.ShapeDef {
 		}
 	}
 	return box3dc.ShapeDef{
-		Friction:              d.Friction,
-		Restitution:           d.Restitution,
-		RollingResistance:     d.RollingResistance,
-		TangentVelX:           d.TangentVelocity.X,
-		TangentVelY:           d.TangentVelocity.Y,
-		TangentVelZ:           d.TangentVelocity.Z,
-		UserMaterialID:        d.UserMaterialID,
-		CustomColor:           uint32(d.CustomColor),
-		Density:               d.Density,
-		ExplosionScale:        d.ExplosionScale,
-		CategoryBits:          d.Filter.CategoryBits,
-		MaskBits:              d.Filter.MaskBits,
-		GroupIndex:            d.Filter.GroupIndex,
-		IsSensor:              d.IsSensor,
-		EnableSensorEvents:    d.EnableSensorEvents,
-		EnableContactEvents:   d.EnableContactEvents,
-		EnableHitEvents:       d.EnableHitEvents,
-		EnableCustomFiltering: d.EnableCustomFiltering,
-		EnablePreSolveEvents:  d.EnablePreSolveEvents,
-		InvokeContactCreation: d.InvokeContactCreation,
-		UpdateBodyMass:        d.UpdateBodyMass,
-		Materials:             mats,
+		Friction:                 d.Friction,
+		Restitution:              d.Restitution,
+		RollingResistance:        d.RollingResistance,
+		TangentVelX:              d.TangentVelocity.X,
+		TangentVelY:              d.TangentVelocity.Y,
+		TangentVelZ:              d.TangentVelocity.Z,
+		UserMaterialID:           d.UserMaterialID,
+		CustomColor:              uint32(d.CustomColor),
+		Density:                  d.Density,
+		ExplosionScale:           d.ExplosionScale,
+		CategoryBits:             d.Filter.CategoryBits,
+		MaskBits:                 d.Filter.MaskBits,
+		GroupIndex:               d.Filter.GroupIndex,
+		IsSensor:                 d.IsSensor,
+		EnableSensorEvents:       d.EnableSensorEvents,
+		EnableContactEvents:      d.EnableContactEvents,
+		EnableHitEvents:          d.EnableHitEvents,
+		EnableCustomFiltering:    d.EnableCustomFiltering,
+		EnablePreSolveEvents:     d.EnablePreSolveEvents,
+		InvokeContactCreation:    d.InvokeContactCreation,
+		UpdateBodyMass:           d.UpdateBodyMass,
+		EnableSpeculativeContact: d.EnableSpeculativeContact,
+		Materials:                mats,
 	}
 }
 
@@ -753,6 +760,7 @@ func (b Body) CreateBoxShape(def ShapeDef, box Box) (Shape, error) {
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusInvalidGeometry:
 		return Shape{}, ErrInvalidGeometry
@@ -786,6 +794,7 @@ func (b Body) CreateSphereShape(def ShapeDef, sphere Sphere) (Shape, error) {
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusInvalidGeometry:
 		return Shape{}, ErrInvalidGeometry
@@ -820,6 +829,7 @@ func (b Body) CreateCapsuleShape(def ShapeDef, capsule Capsule) (Shape, error) {
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusInvalidGeometry:
 		return Shape{}, ErrInvalidGeometry
@@ -941,6 +951,7 @@ func (b Body) CreateHullShape(def ShapeDef, hull Hull) (Shape, error) {
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusInvalidGeometry:
 		return Shape{}, ErrInvalidGeometry
@@ -987,6 +998,7 @@ func (b Body) CreateTransformedHullShape(def ShapeDef, hull Hull, localOffset Ve
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusInvalidGeometry:
 		return Shape{}, ErrInvalidGeometry
@@ -1015,6 +1027,7 @@ func NewMesh(def MeshDef) (Mesh, error) {
 		def.WeldVertices,
 		def.UseMedianSplit,
 		def.IdentifyEdges,
+		def.ClockWiseWinding,
 	)
 	if !ok {
 		meshPool.abort(idx0)
@@ -1112,6 +1125,7 @@ func (b Body) CreateMeshShape(def ShapeDef, mesh Mesh, scale Vec3) (Shape, error
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusStaticRequired:
 		return Shape{}, ErrStaticBodyRequired
@@ -1221,6 +1235,7 @@ func (b Body) CreateHeightFieldShape(def ShapeDef, hf HeightField) (Shape, error
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case box3dc.StatusStaticRequired:
 		return Shape{}, ErrStaticBodyRequired

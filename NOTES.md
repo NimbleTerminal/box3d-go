@@ -20,7 +20,7 @@ Differences from Part 1 that the port had to account for:
 - **Formats:** recordings are version 9.11 (was 2.2). Recordings, dynamic-tree snapshots, and compound bytes written by `v0.1.0` are rejected.
 - **Wheel joint:** `v0.1.0` warm-started the spin impulse twice when steering was disabled, which doubled the effective spin-motor torque; upstream now applies it once.
 - **Source layout:** `src/` has 56 `.c` files (was 49): `motion_lock_joint.c`, `mover_joint.c`, `name_cache.c`, `pogo_joint.c`, `tire_joint.c`, `wide4.c`, and `wide8.c` are new, and `recording_replay.c` is now `replay.c`.
-- **Not bound yet:** mover, pogo, and tire joints, `b3Shape_ApplyBuoyancy`, the `_Static` query variants, `b3World_BeginStep` / `b3World_ContinueStep`, hit-event velocities, and the other functions added since `v0.1.0`.
+- **Bound since the port:** the functions Box3D added after `v0.1.0`, including the mover, pogo, and tire joints, `b3Shape_ApplyBuoyancy`, the `_Static` query variants, `b3World_BeginStep` / `b3World_ContinueStep`, and hit-event velocities. Deliberately left out: `b3GetHullSoaVertices` / `b3GetHullSoaNormals` (a padded SIMD copy of data already exposed), `b3SpringDamper`, and the user-data and file helpers that the Go side already covers.
 
 ---
 

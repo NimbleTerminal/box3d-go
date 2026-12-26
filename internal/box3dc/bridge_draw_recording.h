@@ -105,12 +105,14 @@ int32_t box3d_validate_replay(const uint8_t* data, int32_t size, int32_t workerC
 int32_t box3d_rec_player_create_at(int32_t slot, const uint8_t* data, int32_t size, int32_t workerCount, uint32_t* outPackedWorldId);
 void box3d_rec_player_free_at(int32_t slot);
 bool box3d_rec_player_step_frame(int32_t slot, bool* outStepped);
+bool box3d_rec_player_sub_step_frame(int32_t slot);
 bool box3d_rec_player_restart(int32_t slot);
 bool box3d_rec_player_seek_frame(int32_t slot, int32_t targetFrame);
 uint32_t box3d_rec_player_get_world_id(int32_t slot);
 int32_t box3d_rec_player_get_frame(int32_t slot);
 int32_t box3d_rec_player_get_frame_count(int32_t slot);
 bool box3d_rec_player_is_at_end(int32_t slot);
+bool box3d_rec_player_is_at_pre_step(int32_t slot);
 bool box3d_rec_player_has_diverged(int32_t slot);
 int32_t box3d_rec_player_get_diverge_frame(int32_t slot);
 bool box3d_rec_player_get_info(int32_t slot, box3d_rec_player_info* out);

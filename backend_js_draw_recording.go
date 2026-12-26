@@ -25,12 +25,14 @@ type wasmDRExports struct {
 	playerCreateAt            js.Value
 	playerFreeAt              js.Value
 	playerStepFrame           js.Value
+	playerSubStepFrame        js.Value
 	playerRestart             js.Value
 	playerSeekFrame           js.Value
 	playerGetWorldID          js.Value
 	playerGetFrame            js.Value
 	playerGetFrameCount       js.Value
 	playerIsAtEnd             js.Value
+	playerIsAtPreStep         js.Value
 	playerHasDiverged         js.Value
 	playerGetDivergeFrame     js.Value
 	playerGetInfo             js.Value
@@ -74,12 +76,14 @@ func b3wasmDR() (*wasmExports, *wasmDRExports) {
 			playerCreateAt:            mod.Get("box3d_wasm_rec_player_create_at"),
 			playerFreeAt:              mod.Get("box3d_wasm_rec_player_free_at"),
 			playerStepFrame:           mod.Get("box3d_wasm_rec_player_step_frame"),
+			playerSubStepFrame:        mod.Get("box3d_wasm_rec_player_sub_step_frame"),
 			playerRestart:             mod.Get("box3d_wasm_rec_player_restart"),
 			playerSeekFrame:           mod.Get("box3d_wasm_rec_player_seek_frame"),
 			playerGetWorldID:          mod.Get("box3d_wasm_rec_player_get_world_id"),
 			playerGetFrame:            mod.Get("box3d_wasm_rec_player_get_frame"),
 			playerGetFrameCount:       mod.Get("box3d_wasm_rec_player_get_frame_count"),
 			playerIsAtEnd:             mod.Get("box3d_wasm_rec_player_is_at_end"),
+			playerIsAtPreStep:         mod.Get("box3d_wasm_rec_player_is_at_pre_step"),
 			playerHasDiverged:         mod.Get("box3d_wasm_rec_player_has_diverged"),
 			playerGetDivergeFrame:     mod.Get("box3d_wasm_rec_player_get_diverge_frame"),
 			playerGetInfo:             mod.Get("box3d_wasm_rec_player_get_info"),
@@ -278,6 +282,11 @@ func backendRecPlayerStepFrame(slot int32) (bool, bool) {
 	return rc != 0, true
 }
 
+func backendRecPlayerSubStepFrame(slot int32) bool {
+	_, dr := b3wasmDR()
+	return dr.playerSubStepFrame.Invoke(int(slot)).Int() != 0
+}
+
 func backendRecPlayerRestart(slot int32) bool {
 	_, dr := b3wasmDR()
 	return dr.playerRestart.Invoke(int(slot)).Int() != 0
@@ -301,6 +310,11 @@ func backendRecPlayerGetFrameCount(slot int32) int32 {
 func backendRecPlayerIsAtEnd(slot int32) bool {
 	_, dr := b3wasmDR()
 	return dr.playerIsAtEnd.Invoke(int(slot)).Int() != 0
+}
+
+func backendRecPlayerIsAtPreStep(slot int32) bool {
+	_, dr := b3wasmDR()
+	return dr.playerIsAtPreStep.Invoke(int(slot)).Int() != 0
 }
 
 func backendRecPlayerHasDiverged(slot int32) bool {

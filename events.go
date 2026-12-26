@@ -65,14 +65,22 @@ type ContactEndTouchEvent struct {
 // hit events enabled via ShapeDef.EnableHitEvents, Shape.EnableHitEvents, or
 // Body.EnableHitEvents). Normal points from ShapeA toward ShapeB.
 type ContactHitEvent struct {
-	ShapeA          Shape
-	ShapeB          Shape
-	Contact         Contact
-	Point           Pos
-	Normal          Vec3
-	ApproachSpeed   float32
-	UserMaterialIDA uint64
-	UserMaterialIDB uint64
+	ShapeA        Shape
+	ShapeB        Shape
+	Contact       Contact
+	Point         Pos
+	Normal        Vec3
+	ApproachSpeed float32
+	// LinearVelocityA and AngularVelocityA are body A's center-of-mass linear velocity and
+	// angular velocity at the beginning of the step, before the solver resolved the hit. Both
+	// are zero for a static body.
+	LinearVelocityA  Vec3
+	AngularVelocityA Vec3
+	// LinearVelocityB and AngularVelocityB are the same for body B.
+	LinearVelocityB  Vec3
+	AngularVelocityB Vec3
+	UserMaterialIDA  uint64
+	UserMaterialIDB  uint64
 }
 
 // ContactEvents holds the contact begin-touch, end-touch, and high-speed hit
@@ -108,7 +116,12 @@ type ManifoldPoint struct {
 	TriangleIndex int32
 	// Persisted reports whether this contact point existed in the previous time step.
 	Persisted bool
-	_         [3]byte
+	// TriangleFeature is the b3TriangleFeature this point came from when one shape is a Mesh or
+	// HeightField (compare with TriangleFeature(p.TriangleFeature); 0 otherwise).
+	TriangleFeature uint8
+	// MeshFlags describes how a Mesh or HeightField contact point was generated (0 otherwise).
+	MeshFlags MeshContactFlags
+	_         [1]byte
 }
 
 // Manifold describes up to MaxManifoldPoints contact points sharing a world-space

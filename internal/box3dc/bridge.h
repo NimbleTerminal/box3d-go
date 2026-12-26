@@ -102,6 +102,10 @@ typedef struct box3d_contact_hit_event {
 	box3d_pos_scalar pointX, pointY, pointZ;
 	float normalX, normalY, normalZ;
 	float approachSpeed;
+	float linVelAX, linVelAY, linVelAZ;
+	float angVelAX, angVelAY, angVelAZ;
+	float linVelBX, linVelBY, linVelBZ;
+	float angVelBX, angVelBY, angVelBZ;
 	uint64_t userMaterialIdA;
 	uint64_t userMaterialIdB;
 } box3d_contact_hit_event;
@@ -117,7 +121,9 @@ typedef struct box3d_manifold_point {
 	uint32_t featureId;
 	int32_t triangleIndex;
 	uint8_t persisted;
-	uint8_t pad[3];
+	uint8_t triangleFeature; // b3TriangleFeature
+	uint8_t meshFlags;       // b3MeshContactFlags
+	uint8_t pad;
 } box3d_manifold_point;
 
 _Static_assert(sizeof(box3d_manifold_point) == 56, "box3d_manifold_point size mismatch");
@@ -145,10 +151,10 @@ _Static_assert(sizeof(box3d_contact_header) == 44, "box3d_contact_header size mi
 
 #if defined(BOX3D_DOUBLE_PRECISION)
 _Static_assert(sizeof(box3d_body_move_event) == 56, "box3d_body_move_event float64 size mismatch");
-_Static_assert(sizeof(box3d_contact_hit_event) == 96, "box3d_contact_hit_event float64 size mismatch");
+_Static_assert(sizeof(box3d_contact_hit_event) == 144, "box3d_contact_hit_event float64 size mismatch");
 #else
 _Static_assert(sizeof(box3d_body_move_event) == 44, "box3d_body_move_event float32 size mismatch");
-_Static_assert(sizeof(box3d_contact_hit_event) == 80, "box3d_contact_hit_event float32 size mismatch");
+_Static_assert(sizeof(box3d_contact_hit_event) == 128, "box3d_contact_hit_event float32 size mismatch");
 #endif
 
 typedef struct box3d_surface_material {
@@ -171,6 +177,8 @@ typedef struct box3d_world_def {
 	float contactDampingRatio;
 	float contactSpeed;
 	float maximumLinearSpeed;
+	float isotropicInertiaTolerance;
+	int32_t restitutionIterations;
 	uint32_t workerCount;
 	int32_t expectedWorld0;
 	int32_t staticShapeCap;
@@ -180,6 +188,7 @@ typedef struct box3d_world_def {
 	int32_t contactCap;
 	bool enableSleep;
 	bool enableContinuous;
+	bool enableRestitutionPropagation;
 	bool hasFrictionCallback;
 	bool hasRestitutionCallback;
 	bool hasTaskCallbacks;
@@ -196,6 +205,7 @@ typedef struct box3d_body_def {
 	float angularDamping;
 	float gravityScale;
 	float sleepThreshold;
+	float safetyFactor;
 	bool fixedRotation;
 	bool enableSleep;
 	bool isAwake;
@@ -225,6 +235,7 @@ typedef struct box3d_shape_def {
 	bool enablePreSolveEvents;
 	bool invokeContactCreation;
 	bool updateBodyMass;
+	bool enableSpeculativeContact;
 } box3d_shape_def;
 
 typedef struct box3d_ray_result {
@@ -391,7 +402,8 @@ bool box3d_mesh_build_at(
 	float weldTolerance,
 	bool weldVertices,
 	bool useMedianSplit,
-	bool identifyEdges
+	bool identifyEdges,
+	bool clockWiseWinding
 );
 void box3d_mesh_free_at(int32_t slot);
 bool box3d_mesh_get_stats(int32_t slot, int32_t* outVertexCount, int32_t* outTriangleCount);

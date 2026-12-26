@@ -8,6 +8,7 @@
 enum {
 	// BOOL ops
 	BOX3D_JOP_BOOL_COLLIDE_CONNECTED      = 1,
+	BOX3D_JOP_BOOL_IS_AWAKE               = 2, // read-only
 	BOX3D_JOP_BOOL_DIST_SPRING            = 10,
 	BOX3D_JOP_BOOL_DIST_LIMIT             = 11,
 	BOX3D_JOP_BOOL_DIST_MOTOR             = 12,
@@ -30,6 +31,7 @@ enum {
 	BOX3D_JOP_BOOL_MLOCK_LINEAR_Y         = 61,
 	BOX3D_JOP_BOOL_MLOCK_LINEAR_Z         = 62,
 	BOX3D_JOP_BOOL_MLOCK_ANGULAR_XY       = 63,
+	BOX3D_JOP_BOOL_TIRE_SATURATED         = 70, // read-only
 
 	// F32 ops
 	BOX3D_JOP_F32_LINEAR_SEPARATION       = 1,
@@ -75,6 +77,7 @@ enum {
 	BOX3D_JOP_F32_REV_MOTOR_SPEED         = 56,
 	BOX3D_JOP_F32_REV_MOTOR_TORQUE        = 57,
 	BOX3D_JOP_F32_REV_MAX_MOTOR_TORQUE    = 58,
+	BOX3D_JOP_F32_REV_MAX_SPRING_TORQUE   = 59,
 	BOX3D_JOP_F32_SPH_CONE_LIMIT          = 60,
 	BOX3D_JOP_F32_SPH_CONE_ANGLE          = 61,
 	BOX3D_JOP_F32_SPH_LOWER_TWIST         = 62,
@@ -103,6 +106,24 @@ enum {
 	BOX3D_JOP_F32_WHEEL_TARGET_STEER      = 93,
 	BOX3D_JOP_F32_WHEEL_STEER_ANGLE       = 94,
 	BOX3D_JOP_F32_WHEEL_STEER_TORQUE      = 95,
+	BOX3D_JOP_F32_MOVER_MAX_VEL_FORCE     = 100,
+	BOX3D_JOP_F32_POGO_REST_LENGTH        = 110,
+	BOX3D_JOP_F32_POGO_HERTZ              = 111,
+	BOX3D_JOP_F32_POGO_DAMPING            = 112,
+	BOX3D_JOP_F32_POGO_MAX_TENSION        = 113,
+	BOX3D_JOP_F32_POGO_MAX_COMPRESSION    = 114,
+	BOX3D_JOP_F32_POGO_CURRENT_LENGTH     = 115, // read-only
+	BOX3D_JOP_F32_POGO_CURRENT_SPEED      = 116, // read-only
+	BOX3D_JOP_F32_POGO_IMPULSE            = 117, // read-only
+	BOX3D_JOP_F32_TIRE_BRAKE_FORCE        = 120,
+	BOX3D_JOP_F32_TIRE_SUSP_LENGTH        = 121, // read-only
+	BOX3D_JOP_F32_TIRE_NORMAL_FORCE       = 122, // read-only
+	BOX3D_JOP_F32_TIRE_LATERAL_FORCE      = 123, // read-only
+	BOX3D_JOP_F32_TIRE_ROLLING_FORCE      = 124, // read-only
+	BOX3D_JOP_F32_TIRE_SUSP_IMPULSE       = 125, // read-only
+	BOX3D_JOP_F32_TIRE_STOP_IMPULSE       = 126, // read-only
+	BOX3D_JOP_F32_TIRE_LATERAL_IMPULSE    = 127, // read-only
+	BOX3D_JOP_F32_TIRE_ROLLING_IMPULSE    = 128, // read-only
 
 	// F32X2 ops
 	BOX3D_JOP_F32X2_CONSTRAINT_TUNING       = 1,
@@ -121,6 +142,9 @@ enum {
 	BOX3D_JOP_VEC3_MOTOR_ANG_VEL      = 11,
 	BOX3D_JOP_VEC3_SPH_MOTOR_VEL      = 20,
 	BOX3D_JOP_VEC3_SPH_MOTOR_TORQUE   = 21,
+	BOX3D_JOP_VEC3_MOVER_LIN_VEL      = 30,
+	BOX3D_JOP_VEC3_POGO_NORMAL        = 40,
+	BOX3D_JOP_VEC3_TIRE_NORMAL        = 50, // read-only
 
 	// QUAT ops
 	BOX3D_JOP_QUAT_SPH_TARGET_ROT = 1,
@@ -215,9 +239,11 @@ typedef struct box3d_revolute_joint_def {
 	int32_t enableSpring;
 	int32_t enableLimit;
 	int32_t enableMotor;
+	float maxSpringTorque;
+	int32_t pad;
 } box3d_revolute_joint_def;
 
-_Static_assert(sizeof(box3d_revolute_joint_def) == 136, "box3d_revolute_joint_def size mismatch");
+_Static_assert(sizeof(box3d_revolute_joint_def) == 144, "box3d_revolute_joint_def size mismatch");
 
 typedef struct box3d_spherical_joint_def {
 	box3d_joint_base_def base;
@@ -282,6 +308,54 @@ typedef struct box3d_motion_lock_joint_def {
 
 _Static_assert(sizeof(box3d_motion_lock_joint_def) == 112, "box3d_motion_lock_joint_def size mismatch");
 
+typedef struct box3d_mover_joint_def {
+	box3d_joint_base_def base;
+	float linVelX, linVelY, linVelZ;
+	float maxForce;
+} box3d_mover_joint_def;
+
+_Static_assert(sizeof(box3d_mover_joint_def) == 112, "box3d_mover_joint_def size mismatch");
+
+typedef struct box3d_pogo_joint_def {
+	box3d_joint_base_def base;
+	float normalX, normalY, normalZ;
+	float hertz;
+	float dampingRatio;
+	float restLength;
+	float maxTensionForce;
+	float maxCompressionForce;
+	float impulse;
+	float velocity;
+} box3d_pogo_joint_def;
+
+_Static_assert(sizeof(box3d_pogo_joint_def) == 136, "box3d_pogo_joint_def size mismatch");
+
+typedef struct box3d_tire_joint_def {
+	box3d_joint_base_def base;
+	float normalX, normalY, normalZ;
+	float radius;
+	float halfWidth;
+	float maxSuspensionLength;
+	float restLength;
+	float suspensionHertz;
+	float suspensionDampingRatio;
+	float bumpDampingRatio;
+	float maxSuspensionForce;
+	float bumpStopHertz;
+	float bumpStopDampingRatio;
+	float lateralFriction;
+	float rollingFriction;
+	float rollingResistance;
+	float brakeForce;
+	float tireForceHeight;
+	float suspensionImpulse;
+	float stopImpulse;
+	float lateralImpulse;
+	float rollingImpulse;
+} box3d_tire_joint_def;
+
+_Static_assert(sizeof(box3d_tire_joint_def) == 184, "box3d_tire_joint_def size mismatch");
+
 // Joint creation (status == BOX3D_STATUS_OK on success)
 int32_t box3d_create_parallel_joint(uint32_t packedWorldId, const box3d_parallel_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_distance_joint(uint32_t packedWorldId, const box3d_distance_joint_def* def, uint64_t* outPackedJointId);
@@ -293,6 +367,9 @@ int32_t box3d_create_spherical_joint(uint32_t packedWorldId, const box3d_spheric
 int32_t box3d_create_weld_joint(uint32_t packedWorldId, const box3d_weld_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_wheel_joint(uint32_t packedWorldId, const box3d_wheel_joint_def* def, uint64_t* outPackedJointId);
 int32_t box3d_create_motion_lock_joint(uint32_t packedWorldId, const box3d_motion_lock_joint_def* def, uint64_t* outPackedJointId);
+int32_t box3d_create_mover_joint(uint32_t packedWorldId, const box3d_mover_joint_def* def, uint64_t* outPackedJointId);
+int32_t box3d_create_pogo_joint(uint32_t packedWorldId, const box3d_pogo_joint_def* def, uint64_t* outPackedJointId);
+int32_t box3d_create_tire_joint(uint32_t packedWorldId, const box3d_tire_joint_def* def, uint64_t* outPackedJointId);
 
 // Common Joint operations
 bool box3d_destroy_joint(uint64_t packedJointId, bool wakeAttached);
@@ -303,6 +380,10 @@ int32_t box3d_joint_get_body_b(uint64_t packedJointId, uint64_t* outPackedBody);
 int32_t box3d_joint_get_local_frame(uint64_t packedJointId, bool isB, float* px, float* py, float* pz, float* qx, float* qy, float* qz, float* qw);
 int32_t box3d_joint_set_local_frame(uint64_t packedJointId, bool isB, float px, float py, float pz, float qx, float qy, float qz, float qw);
 int32_t box3d_joint_wake_bodies(uint64_t packedJointId);
+
+// TireJoint contact update: (px, py, pz) is the contact point in bodyA's local frame and (nx, ny, nz) the
+// unit contact normal in world space (b3TireJoint_SetContact).
+int32_t box3d_joint_tire_set_contact(uint64_t packedJointId, float px, float py, float pz, float nx, float ny, float nz);
 
 // Unified type-checked Joint property accessors (pass expectedType < 0 for common Joint properties)
 int32_t box3d_joint_get_bool(uint64_t packedJointId, int32_t expectedType, int32_t op, bool* out);

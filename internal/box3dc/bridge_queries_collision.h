@@ -43,10 +43,25 @@ typedef struct box3d_body_plane_result {
 	box3d_vec3 normal;
 	float offset;
 	box3d_vec3 point;
-	int32_t pad;
+	int32_t triangleIndex;
+	int32_t childIndex;
+	int32_t materialIndex;
 } box3d_body_plane_result;
 
-_Static_assert(sizeof(box3d_body_plane_result) == 40, "box3d_body_plane_result size mismatch");
+_Static_assert(sizeof(box3d_body_plane_result) == 48, "box3d_body_plane_result size mismatch");
+
+// Size in bytes of one plane inside a BOX3D_CB_PLANE_RESULT payload: plane normal (12), plane
+// offset (4), closest point (12), then triangleIndex, childIndex, and materialIndex (4 each).
+#define BOX3D_PLANE_RESULT_WIRE_SIZE 40
+
+typedef struct box3d_body_toi_result {
+	uint64_t packedShapeId; // 0 on a miss
+	double px, py, pz;
+	box3d_vec3 normal;
+	float fraction; // 1 on a miss
+} box3d_body_toi_result;
+
+_Static_assert(sizeof(box3d_body_toi_result) == 48, "box3d_body_toi_result size mismatch");
 
 typedef struct box3d_simplex_cache {
 	float metric;
@@ -204,6 +219,44 @@ bool box3d_world_cast_shape(
 	box3d_tree_stats* outStats
 );
 
+// Static-body-only variants (b3World_*_Static). They read only the static broad-phase tree, do not
+// require an unlocked world, and are never written to a recording.
+bool box3d_world_overlap_aabb_static(
+	uint32_t packedWorldId,
+	const box3d_aabb* aabb,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+);
+
+bool box3d_world_overlap_shape_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	const box3d_vec3* points, int32_t pointCount, float radius,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+);
+
+bool box3d_world_cast_ray_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+);
+
+bool box3d_world_cast_shape_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	const box3d_vec3* points, int32_t pointCount, float radius,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+);
+
 bool box3d_world_cast_mover(
 	uint32_t packedWorldId,
 	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
@@ -259,6 +312,17 @@ int32_t box3d_body_collide_mover(
 	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
 	const box3d_transform* bodyTransform,
 	box3d_body_plane_result* outPlanes, int32_t planeCapacity
+);
+
+bool box3d_body_time_of_impact_mover(
+	uint64_t packedBodyId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	float c1x, float c1y, float c1z, float c2x, float c2y, float c2z, float radius,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	const box3d_transform* bodyTransform1,
+	const box3d_transform* bodyTransform2,
+	box3d_body_toi_result* out
 );
 
 // Standalone DynamicTree (box3d/collision.h)
@@ -409,4 +473,25 @@ bool box3d_collide_triangle_and_hull(
 	bool enableSpeculative,
 	box3d_sat_cache* inoutCache,
 	box3d_local_manifold* out
+);
+
+// Mesh-vs-convex manifold builders (b3CollideMeshAndHull / b3CollideMeshAndSphere). They write up
+// to min(capacity, BOX3D_MAX_MESH_MANIFOLDS) manifolds expressed in the mesh frame and return the
+// count, or -1 for a bad slot or argument.
+#define BOX3D_MAX_MESH_MANIFOLDS 8
+
+int32_t box3d_collide_mesh_and_hull(
+	int32_t meshSlotA, float sx, float sy, float sz,
+	int32_t hullSlotB,
+	const box3d_local_transform* xfBtoA,
+	bool enableSpeculative, bool handleGhosts,
+	box3d_manifold* outManifolds, int32_t capacity
+);
+
+int32_t box3d_collide_mesh_and_sphere(
+	int32_t meshSlotA, float sx, float sy, float sz,
+	float bx, float by, float bz, float br,
+	const box3d_local_transform* xfBtoA,
+	bool enableSpeculative, bool handleGhosts,
+	box3d_manifold* outManifolds, int32_t capacity
 );

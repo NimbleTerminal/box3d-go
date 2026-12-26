@@ -59,8 +59,11 @@ static inline void cg_write_u64(uint32_t off, uint64_t v) {
 }
 
 static box3d_shape_def cg_read_shape_def(void) {
+	// Mirrors box3d_read_shape_def in wasm_abi.c. Zeroed first so a field added to
+	// box3d_shape_def can never be read uninitialized here.
 	const uint8_t* sc = box3d_wasm_scratch_raw();
 	box3d_shape_def d;
+	memset(&d, 0, sizeof(d));
 	d.friction = cg_read_f32(0);
 	d.restitution = cg_read_f32(4);
 	d.rollingResistance = cg_read_f32(8);
@@ -82,6 +85,7 @@ static box3d_shape_def cg_read_shape_def(void) {
 	d.enablePreSolveEvents = sc[63] != 0;
 	d.customColor = cg_read_u32(64);
 	d.explosionScale = cg_read_f32(68);
+	d.enableSpeculativeContact = sc[72] != 0;
 	return d;
 }
 
@@ -155,7 +159,32 @@ int32_t box3d_wasm_hull_build_rock_at(int32_t slot, float radius) {
 	return box3d_hull_build_rock_at(slot, radius) ? 1 : 0;
 }
 
+BOX3D_WASM_EXPORT("box3d_wasm_hull_build_complex_at")
+int32_t box3d_wasm_hull_build_complex_at(int32_t slot, float radius) {
+	return box3d_hull_build_complex_at(slot, radius) ? 1 : 0;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_hull_source_read_edge_cosines")
+int32_t box3d_wasm_hull_source_read_edge_cosines(int32_t kind, uint32_t hi, uint32_t lo, int32_t index, float* out, int32_t capacity) {
+	return box3d_hull_source_read_edge_cosines(kind, cg_pack_u64(hi, lo), index, out, capacity);
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_hull2d")
+int32_t box3d_wasm_hull2d(box3d_point2d* pts, int32_t count, box3d_point2d* outHull, int32_t hullCapacity, int32_t flags) {
+	return box3d_hull2d(pts, count, outHull, hullCapacity, flags);
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_simplify_hull2d")
+int32_t box3d_wasm_simplify_hull2d(box3d_point2d* hull, int32_t count, int32_t target) {
+	return box3d_simplify_hull2d(hull, count, target);
+}
+
 // Mesh accessors, QueryAABB, & procedural builders
+
+BOX3D_WASM_EXPORT("box3d_wasm_mesh_source_read_adjacency")
+int32_t box3d_wasm_mesh_source_read_adjacency(int32_t kind, uint32_t hi, uint32_t lo, int32_t index, int8_t* outEdgeAngles, int32_t angleCapacity, uint8_t* outVertexFlags, int32_t flagCapacity) {
+	return box3d_mesh_source_read_adjacency(kind, cg_pack_u64(hi, lo), index, outEdgeAngles, angleCapacity, outVertexFlags, flagCapacity);
+}
 
 BOX3D_WASM_EXPORT("box3d_wasm_mesh_get_header")
 int32_t box3d_wasm_mesh_get_header(int32_t slot) {
@@ -206,7 +235,7 @@ int32_t box3d_wasm_mesh_build_with_degenerates_at(
 	int32_t degCount = 0;
 	bool ok = box3d_mesh_build_with_degenerates_at(
 		slot, vertices, vertexCount, indices, triangleCount, materialIndices,
-		weldTolerance, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
+		weldTolerance, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0,
 		outDegenerates, degenerateCap, &degCount
 	);
 	if (!ok) return -1;
@@ -298,9 +327,10 @@ int32_t box3d_wasm_compound_build_at(
 	const box3d_compound_capsule_def* caps, int32_t capCount,
 	const box3d_compound_hull_def* hulls, int32_t hullCount,
 	const box3d_compound_mesh_def* meshes, int32_t meshCount,
+	const box3d_surface_material* meshMaterials, int32_t meshMaterialCount,
 	const box3d_compound_sphere_def* spheres, int32_t sphereCount
 ) {
-	return box3d_compound_build_at(slot, caps, capCount, hulls, hullCount, meshes, meshCount, spheres, sphereCount);
+	return box3d_compound_build_at(slot, caps, capCount, hulls, hullCount, meshes, meshCount, meshMaterials, meshMaterialCount, spheres, sphereCount);
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_compound_get_stats")
@@ -308,6 +338,17 @@ int32_t box3d_wasm_compound_get_stats(int32_t slot) {
 	box3d_compound_stats out;
 	if (!box3d_compound_get_stats(slot, &out)) return 0;
 	memcpy(box3d_wasm_scratch_raw(), &out, sizeof(out));
+	return 1;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_compound_get_bounds")
+int32_t box3d_wasm_compound_get_bounds(int32_t slot) {
+	box3d_aabb bounds;
+	int32_t treeHeight = 0;
+	if (!box3d_compound_get_bounds(slot, &bounds, &treeHeight)) return 0;
+	// Scratch layout: bounds [0,24), tree height [24,28).
+	memcpy(box3d_wasm_scratch_raw(), &bounds, sizeof(bounds));
+	cg_write_i32(24, treeHeight);
 	return 1;
 }
 
@@ -377,15 +418,21 @@ BOX3D_WASM_EXPORT("box3d_wasm_compound_get_mesh_info")
 int32_t box3d_wasm_compound_get_mesh_info(int32_t slot, int32_t index) {
 	box3d_local_transform xf;
 	box3d_vec3 scale;
-	int32_t mats[4];
+	int32_t materialCount = 0;
 	box3d_mesh_header hdr;
-	if (!box3d_compound_get_mesh_info(slot, index, &xf, &scale, mats, &hdr)) return 0;
+	if (!box3d_compound_get_mesh_info(slot, index, &xf, &scale, &materialCount, &hdr)) return 0;
+	// Scratch layout: transform [0,28), scale [28,40), materialCount [40,44), mesh header [44,96).
 	uint8_t* sc = box3d_wasm_scratch_raw();
 	memcpy(sc + 0, &xf, 28);
 	memcpy(sc + 28, &scale, 12);
-	memcpy(sc + 40, mats, 16);
-	memcpy(sc + 56, &hdr, 52);
+	cg_write_i32(40, materialCount);
+	memcpy(sc + 44, &hdr, 52);
 	return 1;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_compound_read_mesh_material_indices")
+int32_t box3d_wasm_compound_read_mesh_material_indices(int32_t slot, int32_t index, int32_t* out, int32_t capacity) {
+	return box3d_compound_read_mesh_material_indices(slot, index, out, capacity);
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_compound_read_mesh_arrays")
@@ -409,6 +456,11 @@ int32_t box3d_wasm_create_compound_shape(uint32_t hi, uint32_t lo, int32_t compo
 		cg_write_u64(0, out);
 	}
 	return st;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_shape_check_compound_slot")
+int32_t box3d_wasm_shape_check_compound_slot(uint32_t hi, uint32_t lo, int32_t compoundSlot) {
+	return box3d_shape_check_compound_slot(cg_pack_u64(hi, lo), compoundSlot);
 }
 
 #endif

@@ -124,19 +124,25 @@ static bool qc_plane_result_cb(b3ShapeId shapeId, const b3PlaneResult* planes, i
 	while (offset < planeCount) {
 		int batch = planeCount - offset;
 		if (batch > 64) batch = 64;
-		uint8_t buf[16 + 64 * 28];
+		uint8_t buf[16 + 64 * BOX3D_PLANE_RESULT_WIRE_SIZE];
 		int32_t bc = (int32_t)batch;
 		int32_t pad = 0;
 		memcpy(buf + 0, &packed, 8);
 		memcpy(buf + 8, &bc, 4);
 		memcpy(buf + 12, &pad, 4);
 		for (int i = 0; i < batch; ++i) {
-			uint8_t* dst = buf + 16 + i * 28;
+			uint8_t* dst = buf + 16 + i * BOX3D_PLANE_RESULT_WIRE_SIZE;
+			int32_t ti = (int32_t)planes[offset + i].triangleIndex;
+			int32_t ci = (int32_t)planes[offset + i].childIndex;
+			int32_t mi = (int32_t)planes[offset + i].materialIndex;
 			memcpy(dst + 0, &planes[offset + i].plane.normal, 12);
 			memcpy(dst + 12, &planes[offset + i].plane.offset, 4);
 			memcpy(dst + 16, &planes[offset + i].point, 12);
+			memcpy(dst + 28, &ti, 4);
+			memcpy(dst + 32, &ci, 4);
+			memcpy(dst + 36, &mi, 4);
 		}
-		int32_t totalSize = 16 + bc * 28;
+		int32_t totalSize = 16 + bc * BOX3D_PLANE_RESULT_WIRE_SIZE;
 		if (box3d_invoke_host_callback(BOX3D_CB_PLANE_RESULT, callSlot, buf, totalSize) == 0) {
 			return false;
 		}
@@ -263,6 +269,106 @@ bool box3d_world_cast_shape(
 	if (!b3World_IsValid(wid) || points == NULL || pointCount <= 0 || pointCount > B3_MAX_SHAPE_CAST_POINTS) return false;
 	b3ShapeProxy proxy = { .points = (const b3Vec3*)points, .count = (int)pointCount, .radius = radius };
 	b3TreeStats st = b3World_CastShape(
+		wid, qc_make_pos(ox, oy, oz), &proxy, (b3Vec3){ tx, ty, tz },
+		qc_make_filter(categoryBits, maskBits, filterId, filterName),
+		qc_cast_result_cb, (void*)(intptr_t)callSlot
+	);
+	if (outStats != NULL) {
+		outStats->nodeVisits = (int32_t)st.nodeVisits;
+		outStats->leafVisits = (int32_t)st.leafVisits;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Static-body-only world queries (b3World_*_Static)
+//
+// These traverse only the static broad-phase tree with relaxed (atomic) flag loads and take the
+// world without the unlocked check, so upstream allows them while b3World_Step is running. They
+// are not recorded.
+// ---------------------------------------------------------------------------
+
+bool box3d_world_overlap_aabb_static(
+	uint32_t packedWorldId,
+	const box3d_aabb* aabb,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid) || aabb == NULL) return false;
+	b3AABB cb;
+	memcpy(&cb, aabb, sizeof(cb));
+	b3TreeStats st = b3World_OverlapAABB_Static(
+		wid, cb,
+		qc_make_filter(categoryBits, maskBits, filterId, filterName),
+		qc_overlap_result_cb, (void*)(intptr_t)callSlot
+	);
+	if (outStats != NULL) {
+		outStats->nodeVisits = (int32_t)st.nodeVisits;
+		outStats->leafVisits = (int32_t)st.leafVisits;
+	}
+	return true;
+}
+
+bool box3d_world_overlap_shape_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	const box3d_vec3* points, int32_t pointCount, float radius,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid) || points == NULL || pointCount <= 0 || pointCount > B3_MAX_SHAPE_CAST_POINTS) return false;
+	b3ShapeProxy proxy = { .points = (const b3Vec3*)points, .count = (int)pointCount, .radius = radius };
+	b3TreeStats st = b3World_OverlapShape_Static(
+		wid, qc_make_pos(ox, oy, oz), &proxy,
+		qc_make_filter(categoryBits, maskBits, filterId, filterName),
+		qc_overlap_result_cb, (void*)(intptr_t)callSlot
+	);
+	if (outStats != NULL) {
+		outStats->nodeVisits = (int32_t)st.nodeVisits;
+		outStats->leafVisits = (int32_t)st.leafVisits;
+	}
+	return true;
+}
+
+bool box3d_world_cast_ray_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	b3TreeStats st = b3World_CastRay_Static(
+		wid, qc_make_pos(ox, oy, oz), (b3Vec3){ tx, ty, tz },
+		qc_make_filter(categoryBits, maskBits, filterId, filterName),
+		qc_cast_result_cb, (void*)(intptr_t)callSlot
+	);
+	if (outStats != NULL) {
+		outStats->nodeVisits = (int32_t)st.nodeVisits;
+		outStats->leafVisits = (int32_t)st.leafVisits;
+	}
+	return true;
+}
+
+bool box3d_world_cast_shape_static(
+	uint32_t packedWorldId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	const box3d_vec3* points, int32_t pointCount, float radius,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	int32_t callSlot,
+	box3d_tree_stats* outStats
+) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid) || points == NULL || pointCount <= 0 || pointCount > B3_MAX_SHAPE_CAST_POINTS) return false;
+	b3ShapeProxy proxy = { .points = (const b3Vec3*)points, .count = (int)pointCount, .radius = radius };
+	b3TreeStats st = b3World_CastShape_Static(
 		wid, qc_make_pos(ox, oy, oz), &proxy, (b3Vec3){ tx, ty, tz },
 		qc_make_filter(categoryBits, maskBits, filterId, filterName),
 		qc_cast_result_cb, (void*)(intptr_t)callSlot
@@ -418,12 +524,43 @@ int32_t box3d_body_collide_mover(
 		outPlanes[i].normal = (box3d_vec3){ cBuf[i].result.plane.normal.x, cBuf[i].result.plane.normal.y, cBuf[i].result.plane.normal.z };
 		outPlanes[i].offset = cBuf[i].result.plane.offset;
 		outPlanes[i].point = (box3d_vec3){ cBuf[i].result.point.x, cBuf[i].result.point.y, cBuf[i].result.point.z };
-		outPlanes[i].pad = 0;
+		outPlanes[i].triangleIndex = (int32_t)cBuf[i].result.triangleIndex;
+		outPlanes[i].childIndex = (int32_t)cBuf[i].result.childIndex;
+		outPlanes[i].materialIndex = (int32_t)cBuf[i].result.materialIndex;
 	}
 	if (cBuf != stackBuf) {
 		free(cBuf);
 	}
 	return (int32_t)n;
+}
+
+bool box3d_body_time_of_impact_mover(
+	uint64_t packedBodyId,
+	box3d_pos_scalar ox, box3d_pos_scalar oy, box3d_pos_scalar oz,
+	float c1x, float c1y, float c1z, float c2x, float c2y, float c2z, float radius,
+	float tx, float ty, float tz,
+	uint64_t categoryBits, uint64_t maskBits, uint64_t filterId, const char* filterName,
+	const box3d_transform* bodyTransform1,
+	const box3d_transform* bodyTransform2,
+	box3d_body_toi_result* out
+) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid) || bodyTransform1 == NULL || bodyTransform2 == NULL || out == NULL) return false;
+	b3Capsule mover = { .center1 = { c1x, c1y, c1z }, .center2 = { c2x, c2y, c2z }, .radius = radius };
+	b3BodyTOIResult r = b3Body_TimeOfImpactMover(
+		bid, qc_make_pos(ox, oy, oz), &mover, (b3Vec3){ tx, ty, tz },
+		qc_make_filter(categoryBits, maskBits, filterId, filterName),
+		qc_to_world_xf(bodyTransform1), qc_to_world_xf(bodyTransform2)
+	);
+	memset(out, 0, sizeof(*out));
+	bool hit = B3_IS_NON_NULL(r.shapeId) && r.fraction < 1.0f;
+	out->packedShapeId = hit ? b3StoreShapeId(r.shapeId) : 0;
+	out->px = (double)r.point.x;
+	out->py = (double)r.point.y;
+	out->pz = (double)r.point.z;
+	out->normal = (box3d_vec3){ r.normal.x, r.normal.y, r.normal.z };
+	out->fraction = hit ? r.fraction : 1.0f;
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,4 +1695,92 @@ bool box3d_collide_triangle_and_hull(
 	qc_write_back_sat_cache(cache, inoutCache);
 	qc_copy_local_manifold(&m, pts, out);
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Mesh-vs-convex manifolds (b3CollideMeshAndHull / b3CollideMeshAndSphere)
+// ---------------------------------------------------------------------------
+
+_Static_assert(BOX3D_MAX_MESH_MANIFOLDS == B3_MAX_MANIFOLDS, "BOX3D_MAX_MESH_MANIFOLDS must match B3_MAX_MANIFOLDS");
+_Static_assert(B3_MAX_MANIFOLD_POINTS == 4, "box3d_manifold mirrors 4 manifold points");
+
+static void qc_copy_manifold(box3d_manifold* dst, const b3Manifold* src) {
+	memset(dst, 0, sizeof(*dst));
+	int pc = src->pointCount;
+	if (pc < 0) {
+		pc = 0;
+	} else if (pc > B3_MAX_MANIFOLD_POINTS) {
+		pc = B3_MAX_MANIFOLD_POINTS;
+	}
+	for (int j = 0; j < pc; ++j) {
+		const b3ManifoldPoint* sp = &src->points[j];
+		box3d_manifold_point* dp = &dst->points[j];
+		dp->anchorA = (box3d_vec3){ sp->anchorA.x, sp->anchorA.y, sp->anchorA.z };
+		dp->anchorB = (box3d_vec3){ sp->anchorB.x, sp->anchorB.y, sp->anchorB.z };
+		dp->separation = sp->separation;
+		dp->baseSeparation = sp->baseSeparation;
+		dp->normalImpulse = sp->normalImpulse;
+		dp->totalNormalImpulse = sp->totalNormalImpulse;
+		dp->normalVelocity = sp->normalVelocity;
+		dp->featureId = sp->featureId;
+		dp->triangleIndex = (int32_t)sp->triangleIndex;
+		dp->persisted = sp->persisted ? 1u : 0u;
+		dp->triangleFeature = sp->triangleFeature;
+		dp->meshFlags = sp->meshFlags;
+	}
+	dst->normal = (box3d_vec3){ src->normal.x, src->normal.y, src->normal.z };
+	dst->twistImpulse = src->twistImpulse;
+	dst->frictionImpulse = (box3d_vec3){ src->frictionImpulse.x, src->frictionImpulse.y, src->frictionImpulse.z };
+	dst->rollingImpulse = (box3d_vec3){ src->rollingImpulse.x, src->rollingImpulse.y, src->rollingImpulse.z };
+	dst->pointCount = (int32_t)pc;
+}
+
+static int32_t qc_clamp_mesh_manifold_capacity(int32_t capacity) {
+	return capacity > BOX3D_MAX_MESH_MANIFOLDS ? BOX3D_MAX_MESH_MANIFOLDS : capacity;
+}
+
+int32_t box3d_collide_mesh_and_hull(
+	int32_t meshSlotA, float sx, float sy, float sz,
+	int32_t hullSlotB,
+	const box3d_local_transform* xfBtoA,
+	bool enableSpeculative, bool handleGhosts,
+	box3d_manifold* outManifolds, int32_t capacity
+) {
+	const b3MeshData* md = box3d_get_mesh_slot(meshSlotA);
+	const b3HullData* hB = box3d_get_hull_slot(hullSlotB);
+	if (md == NULL || hB == NULL || xfBtoA == NULL || capacity < 0) return -1;
+	if (capacity == 0 || outManifolds == NULL) return 0;
+	capacity = qc_clamp_mesh_manifold_capacity(capacity);
+	b3Mesh mesh = { .data = md, .scale = { sx, sy, sz } };
+	b3Manifold manifolds[BOX3D_MAX_MESH_MANIFOLDS];
+	int n = b3CollideMeshAndHull(manifolds, (int)capacity, &mesh, hB, qc_to_local_xf(xfBtoA), enableSpeculative, handleGhosts);
+	if (n < 0) n = 0;
+	if (n > capacity) n = capacity;
+	for (int i = 0; i < n; ++i) {
+		qc_copy_manifold(&outManifolds[i], &manifolds[i]);
+	}
+	return (int32_t)n;
+}
+
+int32_t box3d_collide_mesh_and_sphere(
+	int32_t meshSlotA, float sx, float sy, float sz,
+	float bx, float by, float bz, float br,
+	const box3d_local_transform* xfBtoA,
+	bool enableSpeculative, bool handleGhosts,
+	box3d_manifold* outManifolds, int32_t capacity
+) {
+	const b3MeshData* md = box3d_get_mesh_slot(meshSlotA);
+	if (md == NULL || xfBtoA == NULL || capacity < 0) return -1;
+	if (capacity == 0 || outManifolds == NULL) return 0;
+	capacity = qc_clamp_mesh_manifold_capacity(capacity);
+	b3Mesh mesh = { .data = md, .scale = { sx, sy, sz } };
+	b3Sphere sB = { .center = { bx, by, bz }, .radius = br };
+	b3Manifold manifolds[BOX3D_MAX_MESH_MANIFOLDS];
+	int n = b3CollideMeshAndSphere(manifolds, (int)capacity, &mesh, &sB, qc_to_local_xf(xfBtoA), enableSpeculative, handleGhosts);
+	if (n < 0) n = 0;
+	if (n > capacity) n = capacity;
+	for (int i = 0; i < n; ++i) {
+		qc_copy_manifold(&outManifolds[i], &manifolds[i]);
+	}
+	return (int32_t)n;
 }

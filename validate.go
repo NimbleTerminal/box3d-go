@@ -205,7 +205,8 @@ func validateWorldDef(d WorldDef) error {
 		!isFinite32(d.ContactHertz) ||
 		!isFinite32(d.ContactDampingRatio) ||
 		!isFinite32(d.ContactSpeed) ||
-		!isFinite32(d.MaximumLinearSpeed) {
+		!isFinite32(d.MaximumLinearSpeed) ||
+		!isFinite32(d.IsotropicInertiaTolerance) {
 		return ErrNonFinite
 	}
 	if err := validateGravity(d.Gravity); err != nil {
@@ -218,6 +219,10 @@ func validateWorldDef(d WorldDef) error {
 		d.ContactDampingRatio < 0 || float64(d.ContactDampingRatio) > maxSafeDamping ||
 		d.ContactSpeed < 0 || float64(d.ContactSpeed) > maxSpeed ||
 		d.MaximumLinearSpeed <= 0 || float64(d.MaximumLinearSpeed) > maxSpeed {
+		return ErrInvalidConfig
+	}
+	if d.RestitutionIterations < 0 || d.RestitutionIterations > MaxRestitutionIterations ||
+		d.IsotropicInertiaTolerance < 0 || d.IsotropicInertiaTolerance > 1 {
 		return ErrInvalidConfig
 	}
 	if d.WorkerCount < 0 || d.WorkerCount > MaxWorkers {
@@ -266,8 +271,12 @@ func validateBodyDef(d BodyDef) error {
 		!isFinite32(d.LinearDamping) ||
 		!isFinite32(d.AngularDamping) ||
 		!isFinite32(d.GravityScale) ||
-		!isFinite32(d.SleepThreshold) {
+		!isFinite32(d.SleepThreshold) ||
+		!isFinite32(d.SafetyFactor) {
 		return ErrNonFinite
+	}
+	if err := validateSafetyFactor(d.SafetyFactor); err != nil {
+		return err
 	}
 	if err := isBoundedPos(d.Position); err != nil {
 		return err

@@ -10,9 +10,14 @@ const (
 	assetCompound
 )
 
+// assetSlot tracks one native collision asset. refCount counts every owner (user handles plus shapes
+// referencing the asset), and the native memory is freed when it reaches zero. userRefs counts the owning user
+// handles alone: 1 after a constructor, plus 1 for each handle a shape hands back (Shape.Compound). All of a
+// slot's user handles share one value, and each Destroy call releases one of them.
 type assetSlot struct {
 	generation uint32
 	refCount   int
+	userRefs   int
 	userAlive  bool
 }
 
@@ -28,6 +33,7 @@ func (p *assetPool) alloc() (idx0 uint32, gen uint32) {
 		p.free = p.free[:n-1]
 		s := &p.slots[idx0]
 		s.userAlive = true
+		s.userRefs = 1
 		s.refCount = 1
 		return idx0, s.generation
 	}
@@ -35,6 +41,7 @@ func (p *assetPool) alloc() (idx0 uint32, gen uint32) {
 	p.slots = append(p.slots, assetSlot{
 		generation: 1,
 		refCount:   1,
+		userRefs:   1,
 		userAlive:  true,
 	})
 	return idx0, 1
@@ -52,6 +59,7 @@ func (p *assetPool) bumpAndRecycle(idx0 uint32) {
 func (p *assetPool) abort(idx0 uint32) {
 	s := &p.slots[idx0]
 	s.userAlive = false
+	s.userRefs = 0
 	s.refCount = 0
 	p.bumpAndRecycle(idx0)
 }
@@ -78,13 +86,33 @@ func (p *assetPool) releaseUser(index1, gen uint32) bool {
 	}
 	idx0 := index1 - 1
 	s := &p.slots[idx0]
-	s.userAlive = false
+	s.userRefs--
+	if s.userRefs <= 0 {
+		s.userRefs = 0
+		s.userAlive = false
+	}
 	s.refCount--
 	if s.refCount == 0 {
 		p.freeFn(int32(idx0))
 		p.bumpAndRecycle(idx0)
 	}
 	return true
+}
+
+// retainUser adds an owning user handle to a slot that a shape (or another user handle) still keeps alive,
+// and returns the slot's generation for building that handle.
+func (p *assetPool) retainUser(idx0 uint32) (uint32, bool) {
+	if int(idx0) >= len(p.slots) {
+		return 0, false
+	}
+	s := &p.slots[idx0]
+	if s.refCount <= 0 {
+		return 0, false
+	}
+	s.refCount++
+	s.userRefs++
+	s.userAlive = true
+	return s.generation, true
 }
 
 func (p *assetPool) releaseShapeRef(idx0 uint32) {

@@ -19,7 +19,45 @@ var (
 	_ [unsafe.Sizeof(box3dc.MeshNode{}) - unsafe.Sizeof(MeshNode{})]byte
 	_ [unsafe.Sizeof(LocalTransform{}) - unsafe.Sizeof(box3dc.LocalTransform{})]byte
 	_ [unsafe.Sizeof(box3dc.LocalTransform{}) - unsafe.Sizeof(LocalTransform{})]byte
+	_ [unsafe.Sizeof(Point2D{}) - unsafe.Sizeof(box3dc.Point2D{})]byte
+	_ [unsafe.Sizeof(box3dc.Point2D{}) - unsafe.Sizeof(Point2D{})]byte
 )
+
+// readHullEdgeCosines fills snap.EdgeCosines (one value per full edge) from the hull selected by
+// (kind, id, index).
+func readHullEdgeCosines(snap *HullSnapshot, kind int32, id uint64, index int32) bool {
+	n := len(snap.HalfEdges) / 2
+	if n == 0 {
+		return true
+	}
+	out := make([]float32, n)
+	got := box3dc.HullSourceReadEdgeCosines(kind, id, index, out)
+	if got < 0 {
+		return false
+	}
+	if int(got) == n {
+		snap.EdgeCosines = out
+	}
+	return true
+}
+
+// readMeshAdjacency fills snap.EdgeAngles and snap.VertexFlags when the mesh selected by
+// (kind, id, index) was built with edge identification.
+func readMeshAdjacency(snap *MeshSnapshot, kind int32, id uint64, index int32) bool {
+	angles := make([]int8, 3*len(snap.Triangles))
+	vflags := make([]uint8, len(snap.Vertices))
+	mask := box3dc.MeshSourceReadAdjacency(kind, id, index, angles, vflags)
+	if mask < 0 {
+		return false
+	}
+	if mask&1 != 0 && len(angles) > 0 {
+		snap.EdgeAngles = angles
+	}
+	if mask&2 != 0 && len(vflags) > 0 {
+		snap.VertexFlags = vflags
+	}
+	return true
+}
 
 func backendCompoundFreeAt(slot int32) {
 	box3dc.CompoundFreeAt(slot)
@@ -63,6 +101,9 @@ func backendHullSnapshot(slot int32) (HullSnapshot, bool) {
 	if !box3dc.HullReadArrays(slot, rawPts, vEdges, rawEdges, fEdges, rawPlanes) {
 		return HullSnapshot{}, false
 	}
+	if !readHullEdgeCosines(&snap, box3dc.GeomSourceAsset, uint64(uint32(slot)), 0) {
+		return HullSnapshot{}, false
+	}
 	return snap, true
 }
 
@@ -75,6 +116,9 @@ func backendShapeHullSnapshot(packedShape uint64) (HullSnapshot, int32) {
 	st = box3dc.ShapeReadHullArrays(packedShape, rawPts, vEdges, rawEdges, fEdges, rawPlanes)
 	if st != box3dc.StatusOK {
 		return HullSnapshot{}, st
+	}
+	if !readHullEdgeCosines(&snap, box3dc.GeomSourceShape, packedShape, 0) {
+		return HullSnapshot{}, box3dc.StatusInvalidID
 	}
 	return snap, st
 }
@@ -123,6 +167,33 @@ func backendHullBuildRockAt(slot int32, radius float32) bool {
 	return box3dc.HullBuildRockAt(slot, radius)
 }
 
+func backendHullBuildComplexAt(slot int32, radius float32) bool {
+	return box3dc.HullBuildComplexAt(slot, radius)
+}
+
+// backendHull2D sorts and welds pts in place (pts is the caller's private copy) and returns the hull.
+func backendHull2D(pts []Point2D, flags int32) ([]Point2D, bool) {
+	hull := make([]Point2D, 2*len(pts))
+	n := box3dc.Hull2D(
+		unsafe.Slice((*box3dc.Point2D)(unsafe.Pointer(&pts[0])), len(pts)),
+		unsafe.Slice((*box3dc.Point2D)(unsafe.Pointer(&hull[0])), len(hull)),
+		flags,
+	)
+	if n < 0 || int(n) > len(hull) {
+		return nil, false
+	}
+	return hull[:n:n], true
+}
+
+// backendSimplifyHull2D simplifies hull in place (hull is the caller's private copy).
+func backendSimplifyHull2D(hull []Point2D, target int32) ([]Point2D, bool) {
+	n := box3dc.SimplifyHull2D(unsafe.Slice((*box3dc.Point2D)(unsafe.Pointer(&hull[0])), len(hull)), target)
+	if n < 0 || int(n) > len(hull) {
+		return nil, false
+	}
+	return hull[:n:n], true
+}
+
 // Mesh backend
 
 func fillMeshSnapFromHeader(hdr box3dc.MeshHeader, scale Vec3) (MeshSnapshot, []box3dc.MeshNode, []box3dc.Vec3, []box3dc.MeshTriangle, []uint8, []uint8) {
@@ -163,6 +234,9 @@ func backendMeshSnapshot(slot int32) (MeshSnapshot, bool) {
 	if !box3dc.MeshReadArrays(slot, rawNodes, rawVerts, rawTris, mats, flags) {
 		return MeshSnapshot{}, false
 	}
+	if !readMeshAdjacency(&snap, box3dc.GeomSourceAsset, uint64(uint32(slot)), 0) {
+		return MeshSnapshot{}, false
+	}
 	return snap, true
 }
 
@@ -175,6 +249,9 @@ func backendShapeMeshSnapshot(packedShape uint64) (MeshSnapshot, int32) {
 	st = box3dc.ShapeReadMeshArrays(packedShape, rawNodes, rawVerts, rawTris, mats, flags)
 	if st != box3dc.StatusOK {
 		return MeshSnapshot{}, st
+	}
+	if !readMeshAdjacency(&snap, box3dc.GeomSourceShape, packedShape, 0) {
+		return MeshSnapshot{}, box3dc.StatusInvalidID
 	}
 	return snap, st
 }
@@ -194,6 +271,7 @@ func backendMeshBuildWithDegeneratesAt(slot int32, def MeshDef, outDegenerates [
 		def.WeldVertices,
 		def.UseMedianSplit,
 		def.IdentifyEdges,
+		def.ClockWiseWinding,
 		outDegenerates,
 	)
 }
@@ -317,19 +395,20 @@ func backendCompoundBuildAt(
 		}
 	}
 	var cMeshes []box3dc.CompoundMeshDef
+	var cMeshMats []box3dc.SurfaceMaterial
 	if len(meshes) > 0 {
 		cMeshes = make([]box3dc.CompoundMeshDef, len(meshes))
 		for i, m := range meshes {
-			cm := box3dc.CompoundMeshDef{
+			cMeshes[i] = box3dc.CompoundMeshDef{
 				MeshSlot:      m.meshSlot,
-				MaterialCount: m.matCount,
+				MaterialCount: int32(len(m.mats)),
 				Transform:     *(*box3dc.LocalTransform)(unsafe.Pointer(&m.xf)),
 				SX:            m.scale.X, SY: m.scale.Y, SZ: m.scale.Z,
+				MaterialStart: int32(len(cMeshMats)),
 			}
-			for j := int32(0); j < m.matCount && j < 4; j++ {
-				cm.Materials[j] = toCSurfaceMaterial(m.mats[j])
+			for _, mat := range m.mats {
+				cMeshMats = append(cMeshMats, toCSurfaceMaterial(mat))
 			}
-			cMeshes[i] = cm
 		}
 	}
 	var cSpheres []box3dc.CompoundSphereDef
@@ -343,7 +422,7 @@ func backendCompoundBuildAt(
 			}
 		}
 	}
-	return box3dc.CompoundBuildAt(slot, cCaps, cHulls, cMeshes, cSpheres)
+	return box3dc.CompoundBuildAt(slot, cCaps, cHulls, cMeshes, cMeshMats, cSpheres)
 }
 
 func backendCompoundGetStats(slot int32) (compoundStats, bool) {
@@ -361,6 +440,14 @@ func backendCompoundGetStats(slot int32) (compoundStats, bool) {
 		materialCount:   st.MaterialCount,
 		byteCount:       st.ByteCount,
 	}, true
+}
+
+func backendCompoundGetBounds(slot int32) (AABB, int32, bool) {
+	b, height, ok := box3dc.CompoundGetBounds(slot)
+	if !ok {
+		return AABB{}, 0, false
+	}
+	return *(*AABB)(unsafe.Pointer(&b)), height, true
 }
 
 func backendCompoundBytes(slot int32) ([]byte, bool) {
@@ -436,6 +523,9 @@ func backendCompoundGetHull(slot, index int32) (CompoundHull, bool) {
 	if !box3dc.CompoundReadHullArrays(slot, index, rawPts, vEdges, rawEdges, fEdges, rawPlanes) {
 		return CompoundHull{}, false
 	}
+	if !readHullEdgeCosines(&snap, box3dc.GeomSourceCompound, uint64(uint32(slot)), index) {
+		return CompoundHull{}, false
+	}
 	return CompoundHull{
 		Hull:          snap,
 		Transform:     *(*LocalTransform)(unsafe.Pointer(&xf)),
@@ -444,8 +534,8 @@ func backendCompoundGetHull(slot, index int32) (CompoundHull, bool) {
 }
 
 func backendCompoundGetMesh(slot, index int32) (CompoundMesh, bool) {
-	xf, sc, matIndices4, hdr, ok := box3dc.CompoundGetMeshInfo(slot, index)
-	if !ok {
+	xf, sc, matCount, hdr, ok := box3dc.CompoundGetMeshInfo(slot, index)
+	if !ok || matCount < 0 {
 		return CompoundMesh{}, false
 	}
 	scale := *(*Vec3)(unsafe.Pointer(&sc))
@@ -453,9 +543,19 @@ func backendCompoundGetMesh(slot, index int32) (CompoundMesh, bool) {
 	if !box3dc.CompoundReadMeshArrays(slot, index, rawNodes, rawVerts, rawTris, mats, flags) {
 		return CompoundMesh{}, false
 	}
-	var mi [MaxCompoundMeshMaterials]int
-	for i := 0; i < MaxCompoundMeshMaterials; i++ {
-		mi[i] = int(matIndices4[i])
+	if !readMeshAdjacency(&snap, box3dc.GeomSourceCompound, uint64(uint32(slot)), index) {
+		return CompoundMesh{}, false
+	}
+	var mi []int
+	if matCount > 0 {
+		raw := make([]int32, matCount)
+		if box3dc.CompoundReadMeshMaterialIndices(slot, index, raw) != matCount {
+			return CompoundMesh{}, false
+		}
+		mi = make([]int, matCount)
+		for i, v := range raw {
+			mi[i] = int(v)
+		}
 	}
 	return CompoundMesh{
 		Mesh:            snap,
@@ -471,4 +571,8 @@ func backendCompoundQueryAABB(slot int32, bounds AABB, callSlot int32) bool {
 
 func backendCreateCompoundShape(packedBody uint64, def ShapeDef, compoundSlot int32) (uint64, int32) {
 	return box3dc.CreateCompoundShape(packedBody, toCShapeDef(def), compoundSlot)
+}
+
+func backendShapeCheckCompoundSlot(packedShape uint64, compoundSlot int32) int32 {
+	return box3dc.ShapeCheckCompoundSlot(packedShape, compoundSlot)
 }

@@ -73,6 +73,10 @@ type HullSnapshot struct {
 	HalfEdges      []HullHalfEdge
 	FaceEdges      []uint8
 	Planes         []Plane
+
+	// EdgeCosines holds, for each full edge i (the half-edge pair HalfEdges[2*i] and HalfEdges[2*i+1]), the dot
+	// product of the two adjacent face normals: 1 for coplanar faces, 0 for a right angle (b3GetHullEdgeCosines).
+	EdgeCosines []float32
 }
 
 // Snapshot returns a complete immutable copy of h's geometry, topology, and bulk properties.
@@ -177,6 +181,16 @@ func (h Hull) Planes() ([]Plane, error) {
 		return nil, err
 	}
 	return snap.Planes, nil
+}
+
+// EdgeCosines returns the dot product of the two adjacent face normals for each full edge of h
+// (len(HalfEdges)/2 values; b3GetHullEdgeCosines).
+func (h Hull) EdgeCosines() ([]float32, error) {
+	snap, err := h.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	return snap.EdgeCosines, nil
 }
 
 // HullSnapshot returns a complete snapshot of s's baked convex hull geometry when s.Type() == HullShape (mirrors b3Shape_GetHull).
@@ -419,6 +433,106 @@ func NewRockHull(radius float32) (Hull, error) {
 	return Hull{index1: idx0 + 1, generation: gen}, nil
 }
 
+// NewComplexHull creates the convex Hull of 32 fixed pseudo-random points on a sphere of radius, a
+// many-faced test shape (mirrors b3CreateComplexHull).
+func NewComplexHull(radius float32) (Hull, error) {
+	if !isFinite32(radius) {
+		return Hull{}, ErrNonFinite
+	}
+	minR := 4.0 * effectiveMinBoxHalfExtent()
+	if float64(radius) < minR || float64(radius) > effectiveLocalHugeCoord()*0.5 {
+		return Hull{}, ErrInvalidGeometry
+	}
+
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	idx0, gen := hullPool.alloc()
+	if !backendHullBuildComplexAt(int32(idx0), radius) {
+		hullPool.abort(idx0)
+		return Hull{}, ErrInvalidGeometry
+	}
+	return Hull{index1: idx0 + 1, generation: gen}, nil
+}
+
+// Point2D is a 2D point tagged with the contact separation and original index it came from (mirrors b3Point2D).
+// Box3D uses it to reduce contact manifolds; Hull2D and SimplifyHull2D expose that machinery for testing.
+type Point2D struct {
+	P             Vec2
+	Separation    float32
+	OriginalIndex int32
+}
+
+// Hull2DFlags selects how Hull2D builds a 2D hull (mirrors b3Hull2DFlags).
+type Hull2DFlags int32
+
+const (
+	// Hull2DKeepCollinear keeps points that lie on a hull edge instead of dropping them.
+	Hull2DKeepCollinear Hull2DFlags = 0x01
+	// Hull2DExactMerge merges only points with identical coordinates (keeping the deeper Separation)
+	// instead of welding points closer than a quarter of the linear slop.
+	Hull2DExactMerge Hull2DFlags = 0x02
+	// Hull2DIndexOrder orders the output by OriginalIndex instead of counter-clockwise.
+	Hull2DIndexOrder Hull2DFlags = 0x04
+)
+
+// MaxHull2DPoints is the largest point count Hull2D and SimplifyHull2D accept (a box3d-go limit).
+const MaxHull2DPoints = 1 << 16
+
+func validatePoints2D(points []Point2D) error {
+	if len(points) == 0 || len(points) > MaxHull2DPoints {
+		return ErrInvalidConfig
+	}
+	limit := effectiveLocalHugeCoord()
+	for _, p := range points {
+		if !isFinite32(p.P.X) || !isFinite32(p.P.Y) || !isFinite32(p.Separation) {
+			return ErrNonFinite
+		}
+		if math.Abs(float64(p.P.X)) > limit || math.Abs(float64(p.P.Y)) > limit {
+			return ErrInvalidGeometry
+		}
+	}
+	return nil
+}
+
+// Hull2D returns the convex hull of points (mirrors b3Hull2D). The result is counter-clockwise (positive
+// cross-product turns) starting at the point with the smallest X, then Y, unless Hull2DIndexOrder is set.
+// Nearby points are welded first, keeping the one with the smallest OriginalIndex. One or two distinct
+// points are returned as they are. points is not modified.
+func Hull2D(points []Point2D, flags Hull2DFlags) ([]Point2D, error) {
+	if flags&^(Hull2DKeepCollinear|Hull2DExactMerge|Hull2DIndexOrder) != 0 {
+		return nil, ErrInvalidConfig
+	}
+	if err := validatePoints2D(points); err != nil {
+		return nil, err
+	}
+	work := make([]Point2D, len(points))
+	copy(work, points)
+	hull, ok := backendHull2D(work, int32(flags))
+	if !ok {
+		return nil, ErrInvalidGeometry
+	}
+	return hull, nil
+}
+
+// SimplifyHull2D reduces a counter-clockwise convex hull, as returned by Hull2D, to at most target points
+// (target >= 3) by repeatedly dropping the vertex that spans the least area; vertices spanning almost no
+// area are dropped even below target (mirrors b3SimplifyHull2D). hull is not modified.
+func SimplifyHull2D(hull []Point2D, target int) ([]Point2D, error) {
+	if target < 3 || target > MaxHull2DPoints {
+		return nil, ErrInvalidConfig
+	}
+	if err := validatePoints2D(hull); err != nil {
+		return nil, err
+	}
+	work := make([]Point2D, len(hull))
+	copy(work, hull)
+	out, ok := backendSimplifyHull2D(work, int32(target))
+	if !ok {
+		return nil, ErrInvalidGeometry
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // Raw Mesh Geometry, QueryAABB, & Procedural Mesh Builders (box3d/collision.h)
 // ---------------------------------------------------------------------------
@@ -439,6 +553,36 @@ const (
 	FlatEdge3           MeshEdgeFlags = ConcaveEdge3 | InverseConcaveEdge3
 	AllFlatEdges        MeshEdgeFlags = FlatEdge1 | FlatEdge2 | FlatEdge3
 )
+
+// MeshVertexFlags classifies a mesh vertex for ghost-collision handling (mirrors b3MeshVertexFlags).
+type MeshVertexFlags uint8
+
+const (
+	// MeshFlatVertex is set when every edge meeting at the vertex is flat.
+	MeshFlatVertex MeshVertexFlags = 0x01
+	// MeshConcaveVertex is set when any edge meeting at the vertex is concave.
+	MeshConcaveVertex MeshVertexFlags = 0x02
+)
+
+const (
+	// MeshBoundaryEdgeAngle is the MeshSnapshot.EdgeAngles value of an edge with no neighboring triangle
+	// (B3_BOUNDARY_EDGE_ANGLE).
+	MeshBoundaryEdgeAngle int8 = -128
+
+	// MeshEdgeAngleSteps is the number of quantization steps per pi radians in MeshSnapshot.EdgeAngles.
+	MeshEdgeAngleSteps = 127
+)
+
+// MeshEdgeAngleRadians converts a quantized MeshSnapshot.EdgeAngles value to radians. The angle is the signed
+// turn from a triangle's normal to its neighbor's normal across the shared edge: positive for a convex edge
+// (a ridge), negative for a concave edge (a valley), and 0 for coplanar neighbors. It reports false for
+// MeshBoundaryEdgeAngle.
+func MeshEdgeAngleRadians(quantized int8) (float32, bool) {
+	if quantized == MeshBoundaryEdgeAngle {
+		return 0, false
+	}
+	return float32(float64(quantized) * math.Pi / MeshEdgeAngleSteps), true
+}
 
 // MeshTriangle holds 0-based vertex indices for a BVH-sorted mesh triangle (mirrors b3MeshTriangle).
 type MeshTriangle struct {
@@ -480,6 +624,15 @@ type MeshSnapshot struct {
 	Triangles       []MeshTriangle
 	MaterialIndices []uint8
 	EdgeFlags       []uint8
+
+	// EdgeAngles holds three quantized neighbor angles per triangle, one per edge in the order
+	// (Index1,Index2), (Index2,Index3), (Index3,Index1); see MeshEdgeAngleRadians. It is nil unless the mesh
+	// was built with IdentifyEdges (b3GetMeshEdgeAngles).
+	EdgeAngles []int8
+
+	// VertexFlags holds one MeshVertexFlags value per vertex. It is nil unless the mesh was built with
+	// IdentifyEdges (b3GetMeshVertexFlags).
+	VertexFlags []uint8
 }
 
 // MeshQueryFcn visits triangles overlapping a local-space AABB in Mesh.QueryAABB or HeightField.QueryAABB (mirrors b3MeshQueryFcn).
@@ -594,6 +747,26 @@ func (m Mesh) EdgeFlags() ([]uint8, error) {
 		return nil, err
 	}
 	return snap.EdgeFlags, nil
+}
+
+// EdgeAngles returns three quantized neighbor angles per triangle (see MeshSnapshot.EdgeAngles), or nil when m
+// was built without IdentifyEdges (b3GetMeshEdgeAngles).
+func (m Mesh) EdgeAngles() ([]int8, error) {
+	snap, err := m.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	return snap.EdgeAngles, nil
+}
+
+// VertexFlags returns one MeshVertexFlags value per vertex, or nil when m was built without IdentifyEdges
+// (b3GetMeshVertexFlags).
+func (m Mesh) VertexFlags() ([]uint8, error) {
+	snap, err := m.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	return snap.VertexFlags, nil
 }
 
 // MeshSnapshot returns a complete snapshot of s's mesh data and per-instance Scale when s.Type() == MeshShape (mirrors b3Shape_GetMesh).
@@ -1263,6 +1436,14 @@ func LoadHeightFieldFromFile(filePath string) (HeightField, error) {
 // MaxCompoundChildren is Box3D's strict upper limit on total children in a Compound (< 65536).
 const MaxCompoundChildren = 65535
 
+// MaxMeshMaterials is the largest material slot count of a Mesh: MeshDef.MaterialIndices holds one uint8 slot
+// index per triangle, and a mesh has as many slots as its largest index plus one.
+const MaxMeshMaterials = 256
+
+// MaxCompoundMaterials is the largest number of distinct surface materials in one Compound, which stores
+// material indices as uint16. NewCompound checks the worst case, in which no two children share a material.
+const MaxCompoundMaterials = 65535
+
 // CompoundCapsuleDef defines a capsule child in a CompoundDef (mirrors b3CompoundCapsuleDef).
 type CompoundCapsuleDef struct {
 	Capsule  Capsule
@@ -1283,8 +1464,8 @@ type CompoundHullDef struct {
 }
 
 // CompoundMeshDef defines a scaled triangle mesh child instance in a CompoundDef (mirrors b3CompoundMeshDef).
-// Meshes in compounds support up to MaxCompoundMeshMaterials (4) material slots, and len(Materials) must equal
-// Mesh.MaterialCount() (or may be omitted when Mesh.MaterialCount() == 1).
+// len(Materials) must equal Mesh.MaterialCount(), which is at most MaxMeshMaterials (Materials may be omitted
+// when Mesh.MaterialCount() == 1).
 type CompoundMeshDef struct {
 	Mesh      Mesh
 	Transform LocalTransform
@@ -1296,7 +1477,7 @@ type CompoundMeshDef struct {
 // slots sized for mesh.
 func DefaultCompoundMeshDef(mesh Mesh) CompoundMeshDef {
 	matCount := 1
-	if mc, err := mesh.MaterialCount(); err == nil && mc >= 1 && mc <= MaxCompoundMeshMaterials {
+	if mc, err := mesh.MaterialCount(); err == nil && mc >= 1 && mc <= MaxMeshMaterials {
 		matCount = mc
 	}
 	mats := make([]SurfaceMaterial, matCount)
@@ -1340,19 +1521,23 @@ type CompoundHull struct {
 }
 
 // CompoundMesh describes a shared scaled mesh instance stored inside a Compound (mirrors b3CompoundMesh).
+// MaterialIndices has one entry per mesh material slot: MaterialIndices[Mesh.MaterialIndices[triangle]] is the
+// index of that triangle's material in Compound.Materials().
 type CompoundMesh struct {
 	Mesh            MeshSnapshot
 	Transform       LocalTransform
 	Scale           Vec3
-	MaterialIndices [MaxCompoundMeshMaterials]int
+	MaterialIndices []int
 }
 
 // CompoundChild is a tagged union view of any child shape in a Compound at [0, ChildCount) (mirrors b3ChildShape).
 // Compound child ordering follows Box3D's contiguous layout: Capsules, then Hulls, then Meshes, then Spheres.
+// MaterialIndices holds one index into Compound.Materials() for a capsule, hull, or sphere child, and one per
+// mesh material slot for a mesh child.
 type CompoundChild struct {
 	Type            ShapeType
 	Transform       LocalTransform
-	MaterialIndices [MaxCompoundMeshMaterials]int
+	MaterialIndices []int
 	Capsule         Capsule
 	Sphere          Sphere
 	Hull            *HullSnapshot
@@ -1371,10 +1556,9 @@ type rawCompoundHullItem struct {
 
 type rawCompoundMeshItem struct {
 	meshSlot int32
-	matCount int32
 	xf       LocalTransform
 	scale    Vec3
-	mats     [MaxCompoundMeshMaterials]SurfaceMaterial
+	mats     []SurfaceMaterial
 }
 
 type compoundStats struct {
@@ -1446,6 +1630,7 @@ func NewCompound(def CompoundDef) (Compound, error) {
 	}
 
 	rawMeshes := make([]rawCompoundMeshItem, len(def.Meshes))
+	materialSlots := len(def.Capsules) + len(def.Hulls) + len(def.Spheres)
 	for i, m := range def.Meshes {
 		xf, err := validateLocalTransform(m.Transform)
 		if err != nil {
@@ -1454,20 +1639,24 @@ func NewCompound(def CompoundDef) (Compound, error) {
 		if err := validateMeshScale(m.Scale); err != nil {
 			return Compound{}, err
 		}
-		if len(m.Materials) > MaxCompoundMeshMaterials {
+		if len(m.Materials) > MaxMeshMaterials {
 			return Compound{}, ErrInvalidConfig
 		}
-		var item rawCompoundMeshItem
-		item.xf = xf
-		item.scale = m.Scale
-		item.matCount = int32(len(m.Materials))
-		for j, mat := range m.Materials {
+		for _, mat := range m.Materials {
 			if err := validateSurfaceMaterial(mat); err != nil {
 				return Compound{}, err
 			}
-			item.mats[j] = mat
 		}
-		rawMeshes[i] = item
+		// A mesh child without Materials uses one default material.
+		materialSlots += max(len(m.Materials), 1)
+		rawMeshes[i] = rawCompoundMeshItem{
+			xf:    xf,
+			scale: m.Scale,
+			mats:  append([]SurfaceMaterial(nil), m.Materials...),
+		}
+	}
+	if materialSlots > MaxCompoundMaterials {
+		return Compound{}, ErrInvalidConfig
 	}
 
 	assetMu.Lock()
@@ -1503,7 +1692,7 @@ func NewCompound(def CompoundDef) (Compound, error) {
 // LoadCompoundFromBytes reconstructs a Compound asset from a serialized byte slice produced by Compound.Bytes
 // (mirrors b3ValidateCompound with deeper header/offset/version/tree bounds validation). The baked compound
 // format is tied to the Box3D version that wrote it, so bytes saved by another Box3D version are rejected with
-// ErrInvalidGeometry. Mesh children are limited to MaxCompoundMeshMaterials material slots.
+// ErrInvalidGeometry.
 func LoadCompoundFromBytes(data []byte) (Compound, error) {
 	if len(data) == 0 {
 		return Compound{}, ErrInvalidGeometry
@@ -1577,6 +1766,34 @@ func (c Compound) ByteCount() (int, error) {
 		return 0, err
 	}
 	return int(st.byteCount), nil
+}
+
+// Bounds returns the local-space axis-aligned bounding box enclosing every child of c (b3CompoundData::bounds).
+func (c Compound) Bounds() (AABB, error) {
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if !compoundPool.isUserValid(c.index1, c.generation) {
+		return AABB{}, ErrInvalidCompound
+	}
+	b, _, ok := backendCompoundGetBounds(int32(c.index1 - 1))
+	if !ok {
+		return AABB{}, ErrInvalidCompound
+	}
+	return b, nil
+}
+
+// TreeHeight returns the height of c's embedded child BVH (b3CompoundData::treeHeight).
+func (c Compound) TreeHeight() (int, error) {
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if !compoundPool.isUserValid(c.index1, c.generation) {
+		return 0, ErrInvalidCompound
+	}
+	_, height, ok := backendCompoundGetBounds(int32(c.index1 - 1))
+	if !ok {
+		return 0, ErrInvalidCompound
+	}
+	return int(height), nil
 }
 
 // ChildCount returns the total number of child shapes in c (Capsules + Hulls + Meshes + Spheres; mirrors b3GetCompoundChildCount).
@@ -1748,7 +1965,7 @@ func (c Compound) Child(childIndex int) (CompoundChild, error) {
 		return CompoundChild{
 			Type:            CapsuleShape,
 			Transform:       IdentityLocalTransform(),
-			MaterialIndices: [MaxCompoundMeshMaterials]int{cc.MaterialIndex},
+			MaterialIndices: []int{cc.MaterialIndex},
 			Capsule:         cc.Capsule,
 		}, nil
 	}
@@ -1762,7 +1979,7 @@ func (c Compound) Child(childIndex int) (CompoundChild, error) {
 		return CompoundChild{
 			Type:            HullShape,
 			Transform:       ch.Transform,
-			MaterialIndices: [MaxCompoundMeshMaterials]int{ch.MaterialIndex},
+			MaterialIndices: []int{ch.MaterialIndex},
 			Hull:            &snap,
 		}, nil
 	}
@@ -1789,7 +2006,7 @@ func (c Compound) Child(childIndex int) (CompoundChild, error) {
 		return CompoundChild{
 			Type:            SphereShape,
 			Transform:       IdentityLocalTransform(),
-			MaterialIndices: [MaxCompoundMeshMaterials]int{cs.MaterialIndex},
+			MaterialIndices: []int{cs.MaterialIndex},
 			Sphere:          cs.Sphere,
 		}, nil
 	}
@@ -1871,6 +2088,7 @@ func (b Body) CreateBakedCompoundShape(def ShapeDef, compound Compound) (Shape, 
 		if def.UserData != nil {
 			setShapeUserData(b.world0, packed, def.UserData)
 		}
+		applyShapeDefName(packed, def.Name)
 		return makeShape(packed, b.worldGen), nil
 	case 3:
 		return Shape{}, ErrStaticBodyRequired
@@ -1881,4 +2099,41 @@ func (b Body) CreateBakedCompoundShape(def ShapeDef, compound Compound) (Shape, 
 	default:
 		return Shape{}, ErrInvalidBody
 	}
+}
+
+// Compound returns a handle to the Compound asset that compound shape s was created from (mirrors
+// b3Shape_GetCompound). It works even after the handle passed to CreateBakedCompoundShape was destroyed, because
+// the shape keeps the asset alive. The returned handle is a new owning reference: call Destroy on it once when
+// done. It returns ErrShapeTypeMismatch when s.Type() != CompoundShape.
+func (s Shape) Compound() (Compound, error) {
+	st, err := s.Type()
+	if err != nil {
+		return Compound{}, err
+	}
+	if st != CompoundShape {
+		return Compound{}, ErrShapeTypeMismatch
+	}
+	packed := s.packed()
+
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if int(s.world0) >= MaxWorlds {
+		return Compound{}, ErrInvalidShape
+	}
+	ref, ok := worldAssetRefs[s.world0][packed]
+	if !ok || ref.kind != assetCompound {
+		return Compound{}, ErrInvalidShape
+	}
+	switch backendShapeCheckCompoundSlot(packed, int32(ref.slotIdx0)) {
+	case 0:
+	case 6:
+		return Compound{}, ErrShapeTypeMismatch
+	default:
+		return Compound{}, ErrInvalidShape
+	}
+	gen, ok := compoundPool.retainUser(ref.slotIdx0)
+	if !ok {
+		return Compound{}, ErrInvalidShape
+	}
+	return Compound{index1: ref.slotIdx0 + 1, generation: gen}, nil
 }

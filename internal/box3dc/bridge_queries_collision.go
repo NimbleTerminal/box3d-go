@@ -42,8 +42,22 @@ type BodyPlaneResult struct {
 	Normal        Vec3
 	Offset        float32
 	Point         Vec3
-	Pad           int32
+	TriangleIndex int32
+	ChildIndex    int32
+	MaterialIndex int32
 }
+
+// BodyTOIResult matches C.box3d_body_toi_result byte-for-byte (48 bytes). PackedShapeID is 0 and
+// Fraction is 1 on a miss.
+type BodyTOIResult struct {
+	PackedShapeID uint64
+	PX, PY, PZ    float64
+	Normal        Vec3
+	Fraction      float32
+}
+
+// MaxMeshManifolds is the most manifolds CollideMeshAndHull / CollideMeshAndSphere can produce.
+const MaxMeshManifolds = int(C.BOX3D_MAX_MESH_MANIFOLDS)
 
 type SimplexCache struct {
 	Metric float32
@@ -145,6 +159,8 @@ var (
 	_ [unsafe.Sizeof(C.box3d_body_cast_result{}) - unsafe.Sizeof(BodyCastResult{})]byte
 	_ [unsafe.Sizeof(BodyPlaneResult{}) - unsafe.Sizeof(C.box3d_body_plane_result{})]byte
 	_ [unsafe.Sizeof(C.box3d_body_plane_result{}) - unsafe.Sizeof(BodyPlaneResult{})]byte
+	_ [unsafe.Sizeof(BodyTOIResult{}) - unsafe.Sizeof(C.box3d_body_toi_result{})]byte
+	_ [unsafe.Sizeof(C.box3d_body_toi_result{}) - unsafe.Sizeof(BodyTOIResult{})]byte
 	_ [unsafe.Sizeof(SimplexCache{}) - unsafe.Sizeof(C.box3d_simplex_cache{})]byte
 	_ [unsafe.Sizeof(C.box3d_simplex_cache{}) - unsafe.Sizeof(SimplexCache{})]byte
 	_ [unsafe.Sizeof(Simplex{}) - unsafe.Sizeof(C.box3d_simplex{})]byte
@@ -226,10 +242,20 @@ func WorldCastRayClosestEx(
 	}, true
 }
 
-func WorldOverlapAABB(packedWorld uint32, aabb AABB, catBits, maskBits, filterID uint64, filterName string, callSlot int32) (TreeStats, bool) {
+func WorldOverlapAABB(packedWorld uint32, aabb AABB, catBits, maskBits, filterID uint64, filterName string, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	var st TreeStats
 	var ok C.bool
 	withCFilterName(filterName, func(cname *C.char) {
+		if staticOnly {
+			ok = C.box3d_world_overlap_aabb_static(
+				C.uint32_t(packedWorld),
+				(*C.box3d_aabb)(unsafe.Pointer(&aabb)),
+				C.uint64_t(catBits), C.uint64_t(maskBits), C.uint64_t(filterID), cname,
+				C.int32_t(callSlot),
+				(*C.box3d_tree_stats)(unsafe.Pointer(&st)),
+			)
+			return
+		}
 		ok = C.box3d_world_overlap_aabb(
 			C.uint32_t(packedWorld),
 			(*C.box3d_aabb)(unsafe.Pointer(&aabb)),
@@ -241,13 +267,24 @@ func WorldOverlapAABB(packedWorld uint32, aabb AABB, catBits, maskBits, filterID
 	return st, bool(ok)
 }
 
-func WorldOverlapShape(packedWorld uint32, ox, oy, oz PosScalar, pts []Vec3, radius float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32) (TreeStats, bool) {
+func WorldOverlapShape(packedWorld uint32, ox, oy, oz PosScalar, pts []Vec3, radius float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	if len(pts) == 0 {
 		return TreeStats{}, false
 	}
 	var st TreeStats
 	var ok C.bool
 	withCFilterName(filterName, func(cname *C.char) {
+		if staticOnly {
+			ok = C.box3d_world_overlap_shape_static(
+				C.uint32_t(packedWorld),
+				cPos(ox), cPos(oy), cPos(oz),
+				(*C.box3d_vec3)(unsafe.Pointer(&pts[0])), C.int32_t(len(pts)), C.float(radius),
+				C.uint64_t(catBits), C.uint64_t(maskBits), C.uint64_t(filterID), cname,
+				C.int32_t(callSlot),
+				(*C.box3d_tree_stats)(unsafe.Pointer(&st)),
+			)
+			return
+		}
 		ok = C.box3d_world_overlap_shape(
 			C.uint32_t(packedWorld),
 			cPos(ox), cPos(oy), cPos(oz),
@@ -260,10 +297,21 @@ func WorldOverlapShape(packedWorld uint32, ox, oy, oz PosScalar, pts []Vec3, rad
 	return st, bool(ok)
 }
 
-func WorldCastRay(packedWorld uint32, ox, oy, oz PosScalar, tx, ty, tz float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32) (TreeStats, bool) {
+func WorldCastRay(packedWorld uint32, ox, oy, oz PosScalar, tx, ty, tz float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	var st TreeStats
 	var ok C.bool
 	withCFilterName(filterName, func(cname *C.char) {
+		if staticOnly {
+			ok = C.box3d_world_cast_ray_static(
+				C.uint32_t(packedWorld),
+				cPos(ox), cPos(oy), cPos(oz),
+				C.float(tx), C.float(ty), C.float(tz),
+				C.uint64_t(catBits), C.uint64_t(maskBits), C.uint64_t(filterID), cname,
+				C.int32_t(callSlot),
+				(*C.box3d_tree_stats)(unsafe.Pointer(&st)),
+			)
+			return
+		}
 		ok = C.box3d_world_cast_ray(
 			C.uint32_t(packedWorld),
 			cPos(ox), cPos(oy), cPos(oz),
@@ -276,13 +324,25 @@ func WorldCastRay(packedWorld uint32, ox, oy, oz PosScalar, tx, ty, tz float32, 
 	return st, bool(ok)
 }
 
-func WorldCastShape(packedWorld uint32, ox, oy, oz PosScalar, pts []Vec3, radius, tx, ty, tz float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32) (TreeStats, bool) {
+func WorldCastShape(packedWorld uint32, ox, oy, oz PosScalar, pts []Vec3, radius, tx, ty, tz float32, catBits, maskBits, filterID uint64, filterName string, callSlot int32, staticOnly bool) (TreeStats, bool) {
 	if len(pts) == 0 {
 		return TreeStats{}, false
 	}
 	var st TreeStats
 	var ok C.bool
 	withCFilterName(filterName, func(cname *C.char) {
+		if staticOnly {
+			ok = C.box3d_world_cast_shape_static(
+				C.uint32_t(packedWorld),
+				cPos(ox), cPos(oy), cPos(oz),
+				(*C.box3d_vec3)(unsafe.Pointer(&pts[0])), C.int32_t(len(pts)), C.float(radius),
+				C.float(tx), C.float(ty), C.float(tz),
+				C.uint64_t(catBits), C.uint64_t(maskBits), C.uint64_t(filterID), cname,
+				C.int32_t(callSlot),
+				(*C.box3d_tree_stats)(unsafe.Pointer(&st)),
+			)
+			return
+		}
 		ok = C.box3d_world_cast_shape(
 			C.uint32_t(packedWorld),
 			cPos(ox), cPos(oy), cPos(oz),
@@ -404,6 +464,25 @@ func BodyCollideMover(packedBody uint64, ox, oy, oz PosScalar, c1x, c1y, c1z, c2
 		)
 	})
 	return int32(n)
+}
+
+func BodyTimeOfImpactMover(packedBody uint64, ox, oy, oz PosScalar, c1x, c1y, c1z, c2x, c2y, c2z, radius, tx, ty, tz float32, catBits, maskBits, filterID uint64, filterName string, bodyXf1, bodyXf2 Transform) (BodyTOIResult, bool) {
+	var out BodyTOIResult
+	var ok C.bool
+	withCFilterName(filterName, func(cname *C.char) {
+		ok = C.box3d_body_time_of_impact_mover(
+			C.uint64_t(packedBody),
+			cPos(ox), cPos(oy), cPos(oz),
+			C.float(c1x), C.float(c1y), C.float(c1z),
+			C.float(c2x), C.float(c2y), C.float(c2z), C.float(radius),
+			C.float(tx), C.float(ty), C.float(tz),
+			C.uint64_t(catBits), C.uint64_t(maskBits), C.uint64_t(filterID), cname,
+			(*C.box3d_transform)(unsafe.Pointer(&bodyXf1)),
+			(*C.box3d_transform)(unsafe.Pointer(&bodyXf2)),
+			(*C.box3d_body_toi_result)(unsafe.Pointer(&out)),
+		)
+	})
+	return out, bool(ok)
 }
 
 // DynamicTree CGo wrappers
@@ -882,4 +961,36 @@ func CollideTriangleAndHull(triA [3]Vec3, hullSlotB int32, enableSpeculative boo
 		(*C.box3d_local_manifold)(unsafe.Pointer(&out)),
 	)
 	return out, bool(ok)
+}
+
+// CollideMeshAndHull writes up to len(out) manifolds (at most MaxMeshManifolds) and returns the
+// count, or -1 for an invalid slot.
+func CollideMeshAndHull(meshSlotA int32, sx, sy, sz float32, hullSlotB int32, xfBtoA LocalTransform, enableSpeculative, handleGhosts bool, out []Manifold) int32 {
+	var ptr *C.box3d_manifold
+	if len(out) > 0 {
+		ptr = (*C.box3d_manifold)(unsafe.Pointer(&out[0]))
+	}
+	return int32(C.box3d_collide_mesh_and_hull(
+		C.int32_t(meshSlotA), C.float(sx), C.float(sy), C.float(sz),
+		C.int32_t(hullSlotB),
+		(*C.box3d_local_transform)(unsafe.Pointer(&xfBtoA)),
+		C.bool(enableSpeculative), C.bool(handleGhosts),
+		ptr, C.int32_t(len(out)),
+	))
+}
+
+// CollideMeshAndSphere writes up to len(out) manifolds (at most MaxMeshManifolds) and returns the
+// count, or -1 for an invalid slot.
+func CollideMeshAndSphere(meshSlotA int32, sx, sy, sz, bx, by, bz, br float32, xfBtoA LocalTransform, enableSpeculative, handleGhosts bool, out []Manifold) int32 {
+	var ptr *C.box3d_manifold
+	if len(out) > 0 {
+		ptr = (*C.box3d_manifold)(unsafe.Pointer(&out[0]))
+	}
+	return int32(C.box3d_collide_mesh_and_sphere(
+		C.int32_t(meshSlotA), C.float(sx), C.float(sy), C.float(sz),
+		C.float(bx), C.float(by), C.float(bz), C.float(br),
+		(*C.box3d_local_transform)(unsafe.Pointer(&xfBtoA)),
+		C.bool(enableSpeculative), C.bool(handleGhosts),
+		ptr, C.int32_t(len(out)),
+	))
 }

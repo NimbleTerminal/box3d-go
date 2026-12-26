@@ -119,20 +119,13 @@ func dispatchQueriesCollisionCallback(kind, ctxOrWorld0 int32, buf []byte) (int3
 		}
 		sh := makeShape(cbReadU64(buf, 0), st.worldGen)
 		cnt := int(cbReadI32(buf, 8))
-		if cnt <= 0 || len(buf) < 16+cnt*28 {
+		if cnt <= 0 || len(buf) < 16+cnt*planeResultWireSize {
 			return 1, true
 		}
 		if st.fn != nil {
 			st.scratch = resizeSlice(st.scratch, cnt)
 			for i := 0; i < cnt; i++ {
-				off := 16 + i*28
-				st.scratch[i] = PlaneResult{
-					Plane: Plane{
-						Normal: Vec3{X: cbReadF32(buf, off+0), Y: cbReadF32(buf, off+4), Z: cbReadF32(buf, off+8)},
-						Offset: cbReadF32(buf, off+12),
-					},
-					Point: Vec3{X: cbReadF32(buf, off+16), Y: cbReadF32(buf, off+20), Z: cbReadF32(buf, off+24)},
-				}
+				st.scratch[i] = cbReadPlaneResult(buf, 16+i*planeResultWireSize)
 			}
 			if st.fn(sh, st.scratch) {
 				return 1, true
@@ -140,16 +133,9 @@ func dispatchQueriesCollisionCallback(kind, ctxOrWorld0 int32, buf []byte) (int3
 			return 0, true
 		}
 		for i := 0; i < cnt; i++ {
-			off := 16 + i*28
 			st.out = append(st.out, BodyPlaneResult{
-				Shape: sh,
-				Result: PlaneResult{
-					Plane: Plane{
-						Normal: Vec3{X: cbReadF32(buf, off+0), Y: cbReadF32(buf, off+4), Z: cbReadF32(buf, off+8)},
-						Offset: cbReadF32(buf, off+12),
-					},
-					Point: Vec3{X: cbReadF32(buf, off+16), Y: cbReadF32(buf, off+20), Z: cbReadF32(buf, off+24)},
-				},
+				Shape:  sh,
+				Result: cbReadPlaneResult(buf, 16+i*planeResultWireSize),
 			})
 		}
 		return 1, true
@@ -226,6 +212,24 @@ func dispatchQueriesCollisionCallback(kind, ctxOrWorld0 int32, buf []byte) (int3
 		return 0, true
 	}
 	return 0, false
+}
+
+// planeResultWireSize is the byte size of one plane in a cbPlaneResult payload
+// (BOX3D_PLANE_RESULT_WIRE_SIZE): plane normal and offset, closest point, then the triangle,
+// child, and material indices.
+const planeResultWireSize = 40
+
+func cbReadPlaneResult(buf []byte, off int) PlaneResult {
+	return PlaneResult{
+		Plane: Plane{
+			Normal: Vec3{X: cbReadF32(buf, off+0), Y: cbReadF32(buf, off+4), Z: cbReadF32(buf, off+8)},
+			Offset: cbReadF32(buf, off+12),
+		},
+		Point:         Vec3{X: cbReadF32(buf, off+16), Y: cbReadF32(buf, off+20), Z: cbReadF32(buf, off+24)},
+		TriangleIndex: cbReadI32(buf, off+28),
+		ChildIndex:    cbReadI32(buf, off+32),
+		MaterialIndex: cbReadI32(buf, off+36),
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -432,6 +436,28 @@ type MoverFilterFcn func(shape Shape) bool
 type PlaneResult struct {
 	Plane Plane
 	Point Vec3
+	// TriangleIndex is the Mesh or HeightField triangle the plane came from (0 for other shape types,
+	// and relative to the child mesh for a Compound mesh child).
+	TriangleIndex int32
+	// ChildIndex is the Compound child the plane came from (0 for other shape types).
+	ChildIndex int32
+	// MaterialIndex indexes the shape's surface materials (0 for single-material shapes).
+	MaterialIndex int32
+}
+
+// BodyTOIResult is the result of Body.TimeOfImpactMover (mirrors b3BodyTOIResult).
+type BodyTOIResult struct {
+	// Hit reports whether the mover touches a shape on the body during the sweep. On a miss Shape is
+	// zero and Fraction is 1.
+	Hit bool
+	// Shape is the first shape hit.
+	Shape Shape
+	// Point is the hit point in world space.
+	Point Pos
+	// Normal is the hit normal, pointing from the body to the mover.
+	Normal Vec3
+	// Fraction is the sweep time of the collision in (0, 1), or 1 on a miss.
+	Fraction float32
 }
 
 // BodyPlaneResult pairs a shape with a character-mover PlaneResult (mirrors b3BodyPlaneResult).
@@ -503,10 +529,20 @@ func validateCastFraction(maxFraction float32) error {
 
 // OverlapAABB invokes fn for every shape in w whose broad-phase AABB overlaps aabb and matches filter (mirrors b3World_OverlapAABB).
 func (w World) OverlapAABB(aabb AABB, filter QueryFilter, fn OverlapResultFcn) (TreeStats, error) {
+	return w.overlapAABB(aabb, filter, fn, false)
+}
+
+// OverlapAABBStatic is OverlapAABB restricted to shapes on static bodies (mirrors b3World_OverlapAABB_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) OverlapAABBStatic(aabb AABB, filter QueryFilter, fn OverlapResultFcn) (TreeStats, error) {
+	return w.overlapAABB(aabb, filter, fn, true)
+}
+
+func (w World) overlapAABB(aabb AABB, filter QueryFilter, fn OverlapResultFcn, staticOnly bool) (TreeStats, error) {
 	if !isWorldLive(w) {
 		return TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return TreeStats{}, ErrWorldLocked
 	}
 	if fn == nil {
@@ -517,8 +553,13 @@ func (w World) OverlapAABB(aabb AABB, filter QueryFilter, fn OverlapResultFcn) (
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := overlapStatePool.Get().(*overlapCallState)
 	st.worldGen = w.generation
@@ -531,7 +572,7 @@ func (w World) OverlapAABB(aabb AABB, filter QueryFilter, fn OverlapResultFcn) (
 		overlapStatePool.Put(st)
 	}()
 
-	stats, ok := backendWorldOverlapAABB(w.Store(), aabb, filter, cs)
+	stats, ok := backendWorldOverlapAABB(w.Store(), aabb, filter, cs, staticOnly)
 	if !ok {
 		return TreeStats{}, ErrInvalidWorld
 	}
@@ -540,10 +581,20 @@ func (w World) OverlapAABB(aabb AABB, filter QueryFilter, fn OverlapResultFcn) (
 
 // AppendOverlapAABB appends all shapes in w whose broad-phase AABBs overlap aabb (matching filter) to dst with zero closure allocations.
 func (w World) AppendOverlapAABB(dst []Shape, aabb AABB, filter QueryFilter) ([]Shape, TreeStats, error) {
+	return w.appendOverlapAABB(dst, aabb, filter, false)
+}
+
+// AppendOverlapAABBStatic is AppendOverlapAABB restricted to shapes on static bodies (mirrors b3World_OverlapAABB_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) AppendOverlapAABBStatic(dst []Shape, aabb AABB, filter QueryFilter) ([]Shape, TreeStats, error) {
+	return w.appendOverlapAABB(dst, aabb, filter, true)
+}
+
+func (w World) appendOverlapAABB(dst []Shape, aabb AABB, filter QueryFilter, staticOnly bool) ([]Shape, TreeStats, error) {
 	if !isWorldLive(w) {
 		return dst, TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return dst, TreeStats{}, ErrWorldLocked
 	}
 	if err := validateWorldAABB(aabb); err != nil {
@@ -551,8 +602,13 @@ func (w World) AppendOverlapAABB(dst []Shape, aabb AABB, filter QueryFilter) ([]
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := overlapStatePool.Get().(*overlapCallState)
 	st.worldGen = w.generation
@@ -560,7 +616,7 @@ func (w World) AppendOverlapAABB(dst []Shape, aabb AABB, filter QueryFilter) ([]
 	st.out = dst
 	cs := allocCallSlot(st)
 
-	stats, ok := backendWorldOverlapAABB(w.Store(), aabb, filter, cs)
+	stats, ok := backendWorldOverlapAABB(w.Store(), aabb, filter, cs, staticOnly)
 	out := st.out
 	st.out = nil
 	freeCallSlot(cs)
@@ -573,10 +629,20 @@ func (w World) AppendOverlapAABB(dst []Shape, aabb AABB, filter QueryFilter) ([]
 
 // OverlapShape invokes fn for every shape in w overlapping origin-relative proxy and matching filter (mirrors b3World_OverlapShape).
 func (w World) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, fn OverlapResultFcn) (TreeStats, error) {
+	return w.overlapShape(origin, proxy, filter, fn, false)
+}
+
+// OverlapShapeStatic is OverlapShape restricted to shapes on static bodies (mirrors b3World_OverlapShape_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) OverlapShapeStatic(origin Pos, proxy ShapeProxy, filter QueryFilter, fn OverlapResultFcn) (TreeStats, error) {
+	return w.overlapShape(origin, proxy, filter, fn, true)
+}
+
+func (w World) overlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, fn OverlapResultFcn, staticOnly bool) (TreeStats, error) {
 	if !isWorldLive(w) {
 		return TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return TreeStats{}, ErrWorldLocked
 	}
 	if fn == nil {
@@ -590,8 +656,13 @@ func (w World) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, fn
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := overlapStatePool.Get().(*overlapCallState)
 	st.worldGen = w.generation
@@ -604,7 +675,7 @@ func (w World) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, fn
 		overlapStatePool.Put(st)
 	}()
 
-	stats, ok := backendWorldOverlapShape(w.Store(), origin, proxy, filter, cs)
+	stats, ok := backendWorldOverlapShape(w.Store(), origin, proxy, filter, cs, staticOnly)
 	if !ok {
 		return TreeStats{}, ErrInvalidWorld
 	}
@@ -613,10 +684,20 @@ func (w World) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, fn
 
 // AppendOverlapShape appends all shapes in w overlapping origin-relative proxy (matching filter) to dst with zero closure allocations.
 func (w World) AppendOverlapShape(dst []Shape, origin Pos, proxy ShapeProxy, filter QueryFilter) ([]Shape, TreeStats, error) {
+	return w.appendOverlapShape(dst, origin, proxy, filter, false)
+}
+
+// AppendOverlapShapeStatic is AppendOverlapShape restricted to shapes on static bodies (mirrors b3World_OverlapShape_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) AppendOverlapShapeStatic(dst []Shape, origin Pos, proxy ShapeProxy, filter QueryFilter) ([]Shape, TreeStats, error) {
+	return w.appendOverlapShape(dst, origin, proxy, filter, true)
+}
+
+func (w World) appendOverlapShape(dst []Shape, origin Pos, proxy ShapeProxy, filter QueryFilter, staticOnly bool) ([]Shape, TreeStats, error) {
 	if !isWorldLive(w) {
 		return dst, TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return dst, TreeStats{}, ErrWorldLocked
 	}
 	if err := isBoundedPos(origin); err != nil {
@@ -627,8 +708,13 @@ func (w World) AppendOverlapShape(dst []Shape, origin Pos, proxy ShapeProxy, fil
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := overlapStatePool.Get().(*overlapCallState)
 	st.worldGen = w.generation
@@ -636,7 +722,7 @@ func (w World) AppendOverlapShape(dst []Shape, origin Pos, proxy ShapeProxy, fil
 	st.out = dst
 	cs := allocCallSlot(st)
 
-	stats, ok := backendWorldOverlapShape(w.Store(), origin, proxy, filter, cs)
+	stats, ok := backendWorldOverlapShape(w.Store(), origin, proxy, filter, cs, staticOnly)
 	out := st.out
 	st.out = nil
 	freeCallSlot(cs)
@@ -649,10 +735,35 @@ func (w World) AppendOverlapShape(dst []Shape, origin Pos, proxy ShapeProxy, fil
 
 // CastRay casts a ray from origin along translation into w, invoking fn for each candidate hit (mirrors b3World_CastRay).
 func (w World) CastRay(origin Pos, translation Vec3, filter QueryFilter, fn CastResultFcn) (TreeStats, error) {
+	return w.castRay(origin, translation, filter, fn, false)
+}
+
+// CastRayStatic is CastRay restricted to shapes on static bodies (mirrors b3World_CastRay_Static).
+//
+// Static-only query rules, shared by every *Static world query:
+//
+//   - Only the static broad-phase tree is traversed, so kinematic and dynamic bodies are never reported.
+//   - Unlike the general queries, a static-only query does not return ErrWorldLocked while w is
+//     stepping. It may be called from another goroutine during World.Step and from inside a mid-step
+//     callback such as PreSolveCallback or CustomFilterCallback.
+//   - It must not run concurrently with anything that creates, destroys, moves, or otherwise mutates
+//     bodies or shapes in w, or with World.Destroy. Mutations attempted while a static-only query is
+//     in flight return ErrWorldLocked, but one already in progress on another goroutine is not
+//     detected. World.Step is not a mutation in this sense and is never blocked by a static-only
+//     query.
+//   - Static-only queries are not written to a Recording.
+//
+// Upstream describes these as a targeted workaround that may be removed later, not as a general
+// strategy for concurrent queries.
+func (w World) CastRayStatic(origin Pos, translation Vec3, filter QueryFilter, fn CastResultFcn) (TreeStats, error) {
+	return w.castRay(origin, translation, filter, fn, true)
+}
+
+func (w World) castRay(origin Pos, translation Vec3, filter QueryFilter, fn CastResultFcn, staticOnly bool) (TreeStats, error) {
 	if !isWorldLive(w) {
 		return TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return TreeStats{}, ErrWorldLocked
 	}
 	if fn == nil {
@@ -663,8 +774,13 @@ func (w World) CastRay(origin Pos, translation Vec3, filter QueryFilter, fn Cast
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := castStatePool.Get().(*castCallState)
 	st.worldGen = w.generation
@@ -677,7 +793,7 @@ func (w World) CastRay(origin Pos, translation Vec3, filter QueryFilter, fn Cast
 		castStatePool.Put(st)
 	}()
 
-	stats, ok := backendWorldCastRay(w.Store(), origin, translation, filter, cs)
+	stats, ok := backendWorldCastRay(w.Store(), origin, translation, filter, cs, staticOnly)
 	if !ok {
 		return TreeStats{}, ErrInvalidWorld
 	}
@@ -686,10 +802,20 @@ func (w World) CastRay(origin Pos, translation Vec3, filter QueryFilter, fn Cast
 
 // AppendCastRay appends all unclipped ray hits along origin -> origin+translation in w (matching filter) to dst with zero closure allocations.
 func (w World) AppendCastRay(dst []CastHit, origin Pos, translation Vec3, filter QueryFilter) ([]CastHit, TreeStats, error) {
+	return w.appendCastRay(dst, origin, translation, filter, false)
+}
+
+// AppendCastRayStatic is AppendCastRay restricted to shapes on static bodies (mirrors b3World_CastRay_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) AppendCastRayStatic(dst []CastHit, origin Pos, translation Vec3, filter QueryFilter) ([]CastHit, TreeStats, error) {
+	return w.appendCastRay(dst, origin, translation, filter, true)
+}
+
+func (w World) appendCastRay(dst []CastHit, origin Pos, translation Vec3, filter QueryFilter, staticOnly bool) ([]CastHit, TreeStats, error) {
 	if !isWorldLive(w) {
 		return dst, TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return dst, TreeStats{}, ErrWorldLocked
 	}
 	if err := isBoundedRay(origin, translation); err != nil {
@@ -697,8 +823,13 @@ func (w World) AppendCastRay(dst []CastHit, origin Pos, translation Vec3, filter
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := castStatePool.Get().(*castCallState)
 	st.worldGen = w.generation
@@ -706,7 +837,7 @@ func (w World) AppendCastRay(dst []CastHit, origin Pos, translation Vec3, filter
 	st.out = dst
 	cs := allocCallSlot(st)
 
-	stats, ok := backendWorldCastRay(w.Store(), origin, translation, filter, cs)
+	stats, ok := backendWorldCastRay(w.Store(), origin, translation, filter, cs, staticOnly)
 	out := st.out
 	st.out = nil
 	freeCallSlot(cs)
@@ -719,10 +850,20 @@ func (w World) AppendCastRay(dst []CastHit, origin Pos, translation Vec3, filter
 
 // CastShape sweeps origin-relative proxy along translation through w, invoking fn for each hit (mirrors b3World_CastShape).
 func (w World) CastShape(origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, fn CastResultFcn) (TreeStats, error) {
+	return w.castShape(origin, proxy, translation, filter, fn, false)
+}
+
+// CastShapeStatic is CastShape restricted to shapes on static bodies (mirrors b3World_CastShape_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) CastShapeStatic(origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, fn CastResultFcn) (TreeStats, error) {
+	return w.castShape(origin, proxy, translation, filter, fn, true)
+}
+
+func (w World) castShape(origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, fn CastResultFcn, staticOnly bool) (TreeStats, error) {
 	if !isWorldLive(w) {
 		return TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return TreeStats{}, ErrWorldLocked
 	}
 	if fn == nil {
@@ -739,8 +880,13 @@ func (w World) CastShape(origin Pos, proxy ShapeProxy, translation Vec3, filter 
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := castStatePool.Get().(*castCallState)
 	st.worldGen = w.generation
@@ -753,7 +899,7 @@ func (w World) CastShape(origin Pos, proxy ShapeProxy, translation Vec3, filter 
 		castStatePool.Put(st)
 	}()
 
-	stats, ok := backendWorldCastShape(w.Store(), origin, proxy, translation, filter, cs)
+	stats, ok := backendWorldCastShape(w.Store(), origin, proxy, translation, filter, cs, staticOnly)
 	if !ok {
 		return TreeStats{}, ErrInvalidWorld
 	}
@@ -762,10 +908,20 @@ func (w World) CastShape(origin Pos, proxy ShapeProxy, translation Vec3, filter 
 
 // AppendCastShape appends all unclipped shape-cast hits of origin-relative proxy along translation in w to dst with zero closure allocations.
 func (w World) AppendCastShape(dst []CastHit, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter) ([]CastHit, TreeStats, error) {
+	return w.appendCastShape(dst, origin, proxy, translation, filter, false)
+}
+
+// AppendCastShapeStatic is AppendCastShape restricted to shapes on static bodies (mirrors b3World_CastShape_Static).
+// See the static-only query rules on CastRayStatic.
+func (w World) AppendCastShapeStatic(dst []CastHit, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter) ([]CastHit, TreeStats, error) {
+	return w.appendCastShape(dst, origin, proxy, translation, filter, true)
+}
+
+func (w World) appendCastShape(dst []CastHit, origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, staticOnly bool) ([]CastHit, TreeStats, error) {
 	if !isWorldLive(w) {
 		return dst, TreeStats{}, ErrInvalidWorld
 	}
-	if isWorldStepLocked(w.index1 - 1) {
+	if !staticOnly && isWorldStepLocked(w.index1-1) {
 		return dst, TreeStats{}, ErrWorldLocked
 	}
 	if err := isBoundedPos(origin); err != nil {
@@ -779,8 +935,13 @@ func (w World) AppendCastShape(dst []CastHit, origin Pos, proxy ShapeProxy, tran
 	}
 
 	w0 := w.index1 - 1
-	beginWorldQuery(w0)
-	defer endWorldQuery(w0)
+	if staticOnly {
+		beginWorldStaticQuery(w0)
+		defer endWorldStaticQuery(w0)
+	} else {
+		beginWorldQuery(w0)
+		defer endWorldQuery(w0)
+	}
 
 	st := castStatePool.Get().(*castCallState)
 	st.worldGen = w.generation
@@ -788,7 +949,7 @@ func (w World) AppendCastShape(dst []CastHit, origin Pos, proxy ShapeProxy, tran
 	st.out = dst
 	cs := allocCallSlot(st)
 
-	stats, ok := backendWorldCastShape(w.Store(), origin, proxy, translation, filter, cs)
+	stats, ok := backendWorldCastShape(w.Store(), origin, proxy, translation, filter, cs, staticOnly)
 	out := st.out
 	st.out = nil
 	freeCallSlot(cs)
@@ -935,6 +1096,9 @@ func (b Body) CastRay(origin Pos, translation Vec3, filter QueryFilter, maxFract
 	if !b.checkWorldLive() {
 		return BodyCastResult{}, ErrInvalidBody
 	}
+	if isWorldStepLocked(b.world0) {
+		return BodyCastResult{}, ErrWorldLocked
+	}
 	if err := isBoundedRay(origin, translation); err != nil {
 		return BodyCastResult{}, err
 	}
@@ -952,6 +1116,9 @@ func (b Body) CastRay(origin Pos, translation Vec3, filter QueryFilter, maxFract
 func (b Body) CastShape(origin Pos, proxy ShapeProxy, translation Vec3, filter QueryFilter, maxFraction float32, canEncroach bool, bodyTransform Transform) (BodyCastResult, error) {
 	if !b.checkWorldLive() {
 		return BodyCastResult{}, ErrInvalidBody
+	}
+	if isWorldStepLocked(b.world0) {
+		return BodyCastResult{}, ErrWorldLocked
 	}
 	if err := isBoundedPos(origin); err != nil {
 		return BodyCastResult{}, err
@@ -977,6 +1144,9 @@ func (b Body) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, bod
 	if !b.checkWorldLive() {
 		return false, ErrInvalidBody
 	}
+	if isWorldStepLocked(b.world0) {
+		return false, ErrWorldLocked
+	}
 	if err := isBoundedPos(origin); err != nil {
 		return false, err
 	}
@@ -995,6 +1165,9 @@ func (b Body) OverlapShape(origin Pos, proxy ShapeProxy, filter QueryFilter, bod
 func (b Body) AppendCollideMover(dst []BodyPlaneResult, origin Pos, mover Capsule, filter QueryFilter, bodyTransform Transform, maxPlanes int) ([]BodyPlaneResult, error) {
 	if !b.checkWorldLive() {
 		return dst, ErrInvalidBody
+	}
+	if isWorldStepLocked(b.world0) {
+		return dst, ErrWorldLocked
 	}
 	if err := isBoundedPos(origin); err != nil {
 		return dst, err
@@ -1018,6 +1191,40 @@ func (b Body) AppendCollideMover(dst []BodyPlaneResult, origin Pos, mover Capsul
 // CollideMover returns origin-relative collision planes between capsule mover and b evaluated at bodyTransform.
 func (b Body) CollideMover(origin Pos, mover Capsule, filter QueryFilter, bodyTransform Transform) ([]BodyPlaneResult, error) {
 	return b.AppendCollideMover(nil, origin, mover, filter, bodyTransform, 64)
+}
+
+// TimeOfImpactMover sweeps origin-relative capsule mover along moverTranslation while b moves from
+// world pose bodyTransform1 to bodyTransform2 over the same interval, and returns the first time
+// they touch (mirrors b3Body_TimeOfImpactMover).
+//
+// Only sphere, capsule, and hull shapes on b are considered. A shape the mover already overlaps at
+// the start of the sweep is ignored, so the mover can still hit a different, non-overlapped shape.
+// The explicit transforms are used instead of b's current pose; a zero quaternion means identity.
+func (b Body) TimeOfImpactMover(origin Pos, mover Capsule, moverTranslation Vec3, filter QueryFilter, bodyTransform1, bodyTransform2 Transform) (BodyTOIResult, error) {
+	if !b.checkWorldLive() {
+		return BodyTOIResult{}, ErrInvalidBody
+	}
+	if isWorldStepLocked(b.world0) {
+		return BodyTOIResult{}, ErrWorldLocked
+	}
+	if err := isBoundedPos(origin); err != nil {
+		return BodyTOIResult{}, err
+	}
+	if err := validateCapsule(mover); err != nil {
+		return BodyTOIResult{}, err
+	}
+	if err := validateWorldTranslation(moverTranslation); err != nil {
+		return BodyTOIResult{}, err
+	}
+	bxf1, err := validateBodyTransformParam(bodyTransform1)
+	if err != nil {
+		return BodyTOIResult{}, err
+	}
+	bxf2, err := validateBodyTransformParam(bodyTransform2)
+	if err != nil {
+		return BodyTOIResult{}, err
+	}
+	return backendBodyTimeOfImpactMover(b, origin, mover, moverTranslation, filter, bxf1, bxf2)
 }
 
 // SolvePlanes resolves targetDelta against planes in-place, updating planes[i].Push for each plane and returning the
@@ -2687,4 +2894,76 @@ func CollideTriangleAndHull(triangleA [3]Vec3, hullB Hull, cache *SATCache, enab
 		return LocalManifold{}, ErrInvalidHull
 	}
 	return m, nil
+}
+
+// MaxMeshManifolds is the most manifolds CollideMeshAndHull and CollideMeshAndSphere can return
+// (B3_MAX_MANIFOLDS).
+const MaxMeshManifolds = MaxManifolds
+
+func clampMeshManifoldCapacity(maxManifolds int) int {
+	if maxManifolds <= 0 || maxManifolds > MaxMeshManifolds {
+		return MaxMeshManifolds
+	}
+	return maxManifolds
+}
+
+// CollideMeshAndHull computes the clustered contact manifolds between scaled meshA and hullB, with
+// hullB placed in the mesh frame by transformBtoA (mirrors b3CollideMeshAndHull, which upstream
+// provides for testing).
+//
+// It returns at most maxManifolds manifolds; maxManifolds <= 0 or above MaxMeshManifolds means
+// MaxMeshManifolds. Each Manifold.Normal is in the mesh frame and points from the mesh to the hull.
+// ManifoldPoint.AnchorB is the contact point relative to hullB's origin and AnchorA the same point
+// relative to the mesh origin, both in the mesh frame; Separation already has the mesh rest offset
+// removed; TriangleIndex, TriangleFeature, and MeshFlags identify the source triangle. Impulse and
+// velocity fields are zero. enableSpeculative widens the hull contact margin from the mesh rest offset
+// to the speculative distance, so nearby separated points are reported too, and handleGhosts enables
+// the ghost-collision reduction used by the solver.
+func CollideMeshAndHull(meshA Mesh, scale Vec3, hullB Hull, transformBtoA LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, error) {
+	if err := validateMeshScale(scale); err != nil {
+		return nil, err
+	}
+	xf, err := validateLocalTransform(transformBtoA)
+	if err != nil {
+		return nil, err
+	}
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if !meshPool.isUserValid(meshA.index1, meshA.generation) {
+		return nil, ErrInvalidMesh
+	}
+	if !hullPool.isUserValid(hullB.index1, hullB.generation) {
+		return nil, ErrInvalidHull
+	}
+	out, ok := backendCollideMeshAndHull(int32(meshA.index1-1), scale, int32(hullB.index1-1), xf, enableSpeculative, handleGhosts, clampMeshManifoldCapacity(maxManifolds))
+	if !ok {
+		return nil, ErrInvalidMesh
+	}
+	return out, nil
+}
+
+// CollideMeshAndSphere computes the clustered contact manifolds between scaled meshA and sphereB,
+// with sphereB placed in the mesh frame by transformBtoA (mirrors b3CollideMeshAndSphere, which
+// upstream provides for testing). The result follows the same conventions as CollideMeshAndHull.
+func CollideMeshAndSphere(meshA Mesh, scale Vec3, sphereB Sphere, transformBtoA LocalTransform, enableSpeculative, handleGhosts bool, maxManifolds int) ([]Manifold, error) {
+	if err := validateMeshScale(scale); err != nil {
+		return nil, err
+	}
+	if err := validateSphere(sphereB); err != nil {
+		return nil, err
+	}
+	xf, err := validateLocalTransform(transformBtoA)
+	if err != nil {
+		return nil, err
+	}
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if !meshPool.isUserValid(meshA.index1, meshA.generation) {
+		return nil, ErrInvalidMesh
+	}
+	out, ok := backendCollideMeshAndSphere(int32(meshA.index1-1), scale, sphereB, xf, enableSpeculative, handleGhosts, clampMeshManifoldCapacity(maxManifolds))
+	if !ok {
+		return nil, ErrInvalidMesh
+	}
+	return out, nil
 }

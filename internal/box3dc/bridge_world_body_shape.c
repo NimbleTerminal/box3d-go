@@ -1342,3 +1342,213 @@ bool box3d_shape_apply_wind(uint64_t packedShapeId, float wx, float wy, float wz
 	b3Shape_ApplyWind(sid, (b3Vec3){ wx, wy, wz }, drag, lift, wake);
 	return true;
 }
+
+// ---------------------------------------------------------------------------
+// Additions bound after the port to Box3D main (post-v0.1.0 API)
+// ---------------------------------------------------------------------------
+
+int32_t box3d_get_max_manifold_points(void) {
+	return (int32_t)b3GetMaxManifoldPoints();
+}
+
+bool box3d_is_avx2_available(void) {
+	return b3IsAVX2Available();
+}
+
+bool box3d_world_set_restitution_iterations(uint32_t packedWorldId, int32_t iterations) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid) || iterations < 0) return false;
+	b3World_SetRestitutionIterations(wid, (int)iterations);
+	return true;
+}
+
+bool box3d_world_get_restitution_iterations(uint32_t packedWorldId, int32_t* out) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	*out = (int32_t)b3World_GetRestitutionIterations(wid);
+	return true;
+}
+
+bool box3d_world_enable_restitution_propagation(uint32_t packedWorldId, bool flag) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	b3World_EnableRestitutionPropagation(wid, flag);
+	return true;
+}
+
+bool box3d_world_is_restitution_propagation_enabled(uint32_t packedWorldId, bool* out) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	*out = b3World_IsRestitutionPropagationEnabled(wid);
+	return true;
+}
+
+bool box3d_world_set_isotropic_inertia_tolerance(uint32_t packedWorldId, float tolerance) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid) || !b3IsValidFloat(tolerance)) return false;
+	b3World_SetIsotropicInertiaTolerance(wid, tolerance);
+	return true;
+}
+
+bool box3d_world_get_isotropic_inertia_tolerance(uint32_t packedWorldId, float* out) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	*out = b3World_GetIsotropicInertiaTolerance(wid);
+	return true;
+}
+
+bool box3d_world_enable_sse2_fallback(uint32_t packedWorldId, bool flag) {
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return false;
+	b3World_EnableSSE2Fallback(wid, flag);
+	return true;
+}
+
+// Copies a pull-model task batch into out as [tasks..., joinTasks...]. Returns
+// BOX3D_STATUS_INVALID_CONFIG when the batch does not fit in cap; the batch arrays
+// are owned by the world and stay valid until the next begin/continue call.
+static int32_t box3d_copy_task_batch(b3TaskBatch batch, box3d_step_task* out, int32_t cap, int32_t* outCount, int32_t* outJoinCount) {
+	int32_t count = batch.count > 0 ? (int32_t)batch.count : 0;
+	int32_t joinCount = batch.joinCount > 0 ? (int32_t)batch.joinCount : 0;
+	*outCount = count;
+	*outJoinCount = joinCount;
+	if (count + joinCount > cap || (count + joinCount > 0 && out == NULL)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	for (int32_t i = 0; i < count; ++i) {
+		out[i].fn = (uint64_t)(uintptr_t)batch.tasks[i].fcn;
+		out[i].context = (uint64_t)(uintptr_t)batch.tasks[i].context;
+		out[i].type = (int32_t)batch.tasks[i].type;
+		out[i].deferred = batch.tasks[i].deferred ? 1 : 0;
+	}
+	for (int32_t i = 0; i < joinCount; ++i) {
+		out[count + i].fn = (uint64_t)(uintptr_t)batch.joinTasks[i].fcn;
+		out[count + i].context = (uint64_t)(uintptr_t)batch.joinTasks[i].context;
+		out[count + i].type = (int32_t)batch.joinTasks[i].type;
+		out[count + i].deferred = batch.joinTasks[i].deferred ? 1 : 0;
+	}
+	return BOX3D_STATUS_OK;
+}
+
+// The caller (Go) guarantees the world is not locked and no pull-model step is active.
+int32_t box3d_world_begin_step(uint32_t packedWorldId, float dt, int32_t substeps, box3d_step_task* out, int32_t cap, int32_t* outCount, int32_t* outJoinCount) {
+	*outCount = 0;
+	*outJoinCount = 0;
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return BOX3D_STATUS_INVALID_ID;
+	if (!b3IsValidFloat(dt) || substeps < 1) return BOX3D_STATUS_INVALID_CONFIG;
+	b3TaskBatch batch = b3World_BeginStep(wid, dt, (int)substeps);
+	return box3d_copy_task_batch(batch, out, cap, outCount, outJoinCount);
+}
+
+// The caller (Go) guarantees a pull-model step is active and every task of the previous
+// batch has finished.
+int32_t box3d_world_continue_step(uint32_t packedWorldId, box3d_step_task* out, int32_t cap, int32_t* outCount, int32_t* outJoinCount) {
+	*outCount = 0;
+	*outJoinCount = 0;
+	b3WorldId wid = b3LoadWorldId(packedWorldId);
+	if (!b3World_IsValid(wid)) return BOX3D_STATUS_INVALID_ID;
+	b3TaskBatch batch = b3World_ContinueStep(wid);
+	return box3d_copy_task_batch(batch, out, cap, outCount, outJoinCount);
+}
+
+bool box3d_body_set_safety_factor(uint64_t packedBodyId, float safetyFactor) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid) || !b3IsValidFloat(safetyFactor) || safetyFactor < 0.0f) return false;
+	b3Body_SetSafetyFactor(bid, safetyFactor);
+	return true;
+}
+
+bool box3d_body_get_safety_factor(uint64_t packedBodyId, float* out) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	*out = b3Body_GetSafetyFactor(bid);
+	return true;
+}
+
+bool box3d_body_allow_fast_rotation(uint64_t packedBodyId, bool flag) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	b3Body_AllowFastRotation(bid, flag);
+	return true;
+}
+
+bool box3d_body_is_fast_rotation_allowed(uint64_t packedBodyId, bool* out) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	*out = b3Body_IsFastRotationAllowed(bid);
+	return true;
+}
+
+bool box3d_body_get_min_extent(uint64_t packedBodyId, float* out) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	*out = b3Body_GetMinExtent(bid);
+	return true;
+}
+
+bool box3d_body_get_max_extent(uint64_t packedBodyId, box3d_vec3* out) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	b3Vec3 v = b3Body_GetMaxExtent(bid);
+	*out = (box3d_vec3){ v.x, v.y, v.z };
+	return true;
+}
+
+bool box3d_body_get_max_extent_origin(uint64_t packedBodyId, box3d_vec3* out) {
+	b3BodyId bid = b3LoadBodyId(packedBodyId);
+	if (!b3Body_IsValid(bid)) return false;
+	b3Vec3 v = b3Body_GetMaxExtentOrigin(bid);
+	*out = (box3d_vec3){ v.x, v.y, v.z };
+	return true;
+}
+
+bool box3d_shape_set_name(uint64_t packedShapeId, const char* name) {
+	b3ShapeId sid = b3LoadShapeId(packedShapeId);
+	if (!b3Shape_IsValid(sid) || name == NULL) return false;
+	b3Shape_SetName(sid, name);
+	return true;
+}
+
+bool box3d_shape_get_name(uint64_t packedShapeId, char* out, int32_t cap) {
+	b3ShapeId sid = b3LoadShapeId(packedShapeId);
+	if (!b3Shape_IsValid(sid) || out == NULL || cap <= 0) return false;
+	const char* name = b3Shape_GetName(sid);
+	if (name == NULL) name = "";
+	size_t n = strlen(name);
+	if (n > (size_t)(cap - 1)) n = (size_t)(cap - 1);
+	memcpy(out, name, n);
+	out[n] = '\0';
+	return true;
+}
+
+// Buoyancy only acts on sphere, capsule, and hull shapes; other shape types report a type
+// mismatch instead of silently doing nothing. The water normal is normalized here so it
+// always satisfies upstream's unit-length input check.
+int32_t box3d_shape_apply_buoyancy(uint64_t packedShapeId, float nx, float ny, float nz, box3d_pos_scalar px, box3d_pos_scalar py, box3d_pos_scalar pz, float density, float vx, float vy, float vz, float linearDrag, float angularDrag, bool wake) {
+	b3ShapeId sid = b3LoadShapeId(packedShapeId);
+	if (!b3Shape_IsValid(sid)) return BOX3D_STATUS_INVALID_ID;
+	b3ShapeType st = b3Shape_GetType(sid);
+	if (st != b3_sphereShape && st != b3_capsuleShape && st != b3_hullShape) {
+		return BOX3D_STATUS_TYPE_MISMATCH;
+	}
+	b3Vec3 normal = { nx, ny, nz };
+	b3Pos position = { px, py, pz };
+	b3Vec3 velocity = { vx, vy, vz };
+	if (!b3IsValidVec3(normal) || !b3IsValidPosition(position) || !b3IsValidVec3(velocity) ||
+	    !b3IsValidFloat(density) || density < 0.0f ||
+	    !b3IsValidFloat(linearDrag) || linearDrag < 0.0f ||
+	    !b3IsValidFloat(angularDrag) || angularDrag < 0.0f) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	float lengthSq = b3LengthSquared(normal);
+	if (!b3IsValidFloat(lengthSq) || lengthSq < 1.0e-12f) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	normal = b3Normalize(normal);
+	if (!b3IsNormalized(normal)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	b3Shape_ApplyBuoyancy(sid, normal, position, density, velocity, linearDrag, angularDrag, wake);
+	return BOX3D_STATUS_OK;
+}

@@ -76,6 +76,10 @@ func backendRecPlayerStepFrame(slot int32) (bool, bool) {
 	return box3dc.RecPlayerStepFrame(slot)
 }
 
+func backendRecPlayerSubStepFrame(slot int32) bool {
+	return box3dc.RecPlayerSubStepFrame(slot)
+}
+
 func backendRecPlayerRestart(slot int32) bool {
 	return box3dc.RecPlayerRestart(slot)
 }
@@ -94,6 +98,10 @@ func backendRecPlayerGetFrameCount(slot int32) int32 {
 
 func backendRecPlayerIsAtEnd(slot int32) bool {
 	return box3dc.RecPlayerIsAtEnd(slot)
+}
+
+func backendRecPlayerIsAtPreStep(slot int32) bool {
+	return box3dc.RecPlayerIsAtPreStep(slot)
 }
 
 func backendRecPlayerHasDiverged(slot int32) bool {

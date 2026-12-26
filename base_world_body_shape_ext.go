@@ -7,9 +7,6 @@ const (
 	// MaxShapeCastPoints is the maximum vertex count in a ShapeProxy (B3_MAX_SHAPE_CAST_POINTS).
 	MaxShapeCastPoints = 128
 
-	// MaxCompoundMeshMaterials is the maximum per-mesh material remap slots on a CompoundMeshDef (a box3d-go limit; upstream no longer caps it).
-	MaxCompoundMeshMaterials = 4
-
 	// DynamicTreeNull is the null proxy / node index in DynamicTree (B3_NULL_INDEX).
 	DynamicTreeNull = -1
 

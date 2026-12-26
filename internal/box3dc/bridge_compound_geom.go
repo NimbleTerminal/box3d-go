@@ -87,13 +87,29 @@ type CompoundHullDef struct {
 	Material  SurfaceMaterial
 }
 
+// CompoundMeshDef's MaterialCount materials start at MaterialStart in the meshMaterials
+// slice passed to CompoundBuildAt.
 type CompoundMeshDef struct {
 	MeshSlot      int32
 	MaterialCount int32
 	Transform     LocalTransform
 	SX, SY, SZ    float32
-	Materials     [4]SurfaceMaterial
+	MaterialStart int32
 }
+
+// Point2D matches C.box3d_point2d byte-for-byte (16 bytes).
+type Point2D struct {
+	X, Y          float32
+	Separation    float32
+	OriginalIndex int32
+}
+
+// Geometry sources accepted by HullSourceReadEdgeCosines and MeshSourceReadAdjacency.
+const (
+	GeomSourceAsset    = int32(C.BOX3D_GEOM_SOURCE_ASSET)
+	GeomSourceShape    = int32(C.BOX3D_GEOM_SOURCE_SHAPE)
+	GeomSourceCompound = int32(C.BOX3D_GEOM_SOURCE_COMPOUND)
+)
 
 type CompoundStats struct {
 	CapsuleCount    int32
@@ -133,6 +149,8 @@ var (
 	_ [unsafe.Sizeof(C.box3d_compound_mesh_def{}) - unsafe.Sizeof(CompoundMeshDef{})]byte
 	_ [unsafe.Sizeof(CompoundStats{}) - unsafe.Sizeof(C.box3d_compound_stats{})]byte
 	_ [unsafe.Sizeof(C.box3d_compound_stats{}) - unsafe.Sizeof(CompoundStats{})]byte
+	_ [unsafe.Sizeof(Point2D{}) - unsafe.Sizeof(C.box3d_point2d{})]byte
+	_ [unsafe.Sizeof(C.box3d_point2d{}) - unsafe.Sizeof(Point2D{})]byte
 )
 
 func CompoundFreeAt(slot int32) {
@@ -241,7 +259,59 @@ func HullBuildRockAt(slot int32, radius float32) bool {
 	return bool(C.box3d_hull_build_rock_at(C.int32_t(slot), C.float(radius)))
 }
 
+func HullBuildComplexAt(slot int32, radius float32) bool {
+	return bool(C.box3d_hull_build_complex_at(C.int32_t(slot), C.float(radius)))
+}
+
+// HullSourceReadEdgeCosines returns the edge-cosine count of the hull selected by (kind, id, index),
+// copying into out when it is large enough, or a negated status code.
+func HullSourceReadEdgeCosines(kind int32, id uint64, index int32, out []float32) int32 {
+	var ptr *C.float
+	if len(out) > 0 {
+		ptr = (*C.float)(unsafe.Pointer(&out[0]))
+	}
+	return int32(C.box3d_hull_source_read_edge_cosines(C.int32_t(kind), C.uint64_t(id), C.int32_t(index), ptr, C.int32_t(len(out))))
+}
+
+// Hull2D reorders pts in place and writes the hull into outHull (len(outHull) >= 2*len(pts)).
+func Hull2D(pts []Point2D, outHull []Point2D, flags int32) int32 {
+	if len(pts) == 0 || len(outHull) == 0 {
+		return -1
+	}
+	return int32(C.box3d_hull2d(
+		(*C.box3d_point2d)(unsafe.Pointer(&pts[0])), C.int32_t(len(pts)),
+		(*C.box3d_point2d)(unsafe.Pointer(&outHull[0])), C.int32_t(len(outHull)),
+		C.int32_t(flags),
+	))
+}
+
+// SimplifyHull2D simplifies hull in place and returns the new point count.
+func SimplifyHull2D(hull []Point2D, target int32) int32 {
+	if len(hull) == 0 {
+		return -1
+	}
+	return int32(C.box3d_simplify_hull2d((*C.box3d_point2d)(unsafe.Pointer(&hull[0])), C.int32_t(len(hull)), C.int32_t(target)))
+}
+
 // Mesh extensions
+
+// MeshSourceReadAdjacency returns a bit mask (1 = edge angles present, 2 = vertex flags present) for the
+// mesh selected by (kind, id, index), copying each array when its slice is large enough, or a negated status code.
+func MeshSourceReadAdjacency(kind int32, id uint64, index int32, outEdgeAngles []int8, outVertexFlags []uint8) int32 {
+	var aPtr *C.int8_t
+	var fPtr *C.uint8_t
+	if len(outEdgeAngles) > 0 {
+		aPtr = (*C.int8_t)(unsafe.Pointer(&outEdgeAngles[0]))
+	}
+	if len(outVertexFlags) > 0 {
+		fPtr = (*C.uint8_t)(unsafe.Pointer(&outVertexFlags[0]))
+	}
+	return int32(C.box3d_mesh_source_read_adjacency(
+		C.int32_t(kind), C.uint64_t(id), C.int32_t(index),
+		aPtr, C.int32_t(len(outEdgeAngles)),
+		fPtr, C.int32_t(len(outVertexFlags)),
+	))
+}
 
 func MeshGetHeader(slot int32) (MeshHeader, bool) {
 	var out MeshHeader
@@ -321,7 +391,7 @@ func MeshBuildWithDegeneratesAt(
 	indices []uint32,
 	materialIndices []uint8,
 	weldTolerance float32,
-	weldVertices, useMedianSplit, identifyEdges bool,
+	weldVertices, useMedianSplit, identifyEdges, clockWiseWinding bool,
 	outDegenerates []int32,
 ) (int32, bool) {
 	if len(vertices) < 3 || len(indices) < 3 || len(indices)%3 != 0 {
@@ -347,6 +417,7 @@ func MeshBuildWithDegeneratesAt(
 		C.bool(weldVertices),
 		C.bool(useMedianSplit),
 		C.bool(identifyEdges),
+		C.bool(clockWiseWinding),
 		degPtr,
 		C.int32_t(len(outDegenerates)),
 		&degCount,
@@ -441,12 +512,17 @@ func CompoundBuildAt(
 	capsules []CompoundCapsuleDef,
 	hulls []CompoundHullDef,
 	meshes []CompoundMeshDef,
+	meshMaterials []SurfaceMaterial,
 	spheres []CompoundSphereDef,
 ) int32 {
 	var cPtr *C.box3d_compound_capsule_def
 	var hPtr *C.box3d_compound_hull_def
 	var mPtr *C.box3d_compound_mesh_def
+	var mmPtr *C.box3d_surface_material
 	var sPtr *C.box3d_compound_sphere_def
+	if len(meshMaterials) > 0 {
+		mmPtr = (*C.box3d_surface_material)(unsafe.Pointer(&meshMaterials[0]))
+	}
 	if len(capsules) > 0 {
 		cPtr = (*C.box3d_compound_capsule_def)(unsafe.Pointer(&capsules[0]))
 	}
@@ -464,6 +540,7 @@ func CompoundBuildAt(
 		cPtr, C.int32_t(len(capsules)),
 		hPtr, C.int32_t(len(hulls)),
 		mPtr, C.int32_t(len(meshes)),
+		mmPtr, C.int32_t(len(meshMaterials)),
 		sPtr, C.int32_t(len(spheres)),
 	))
 }
@@ -472,6 +549,13 @@ func CompoundGetStats(slot int32) (CompoundStats, bool) {
 	var out CompoundStats
 	ok := C.box3d_compound_get_stats(C.int32_t(slot), (*C.box3d_compound_stats)(unsafe.Pointer(&out)))
 	return out, bool(ok)
+}
+
+func CompoundGetBounds(slot int32) (AABB, int32, bool) {
+	var out AABB
+	var height C.int32_t
+	ok := C.box3d_compound_get_bounds(C.int32_t(slot), (*C.box3d_aabb)(unsafe.Pointer(&out)), &height)
+	return out, int32(height), bool(ok)
 }
 
 func CompoundReadBytes(slot int32, out []byte) int32 {
@@ -551,19 +635,29 @@ func CompoundReadHullArrays(slot, index int32, pts []Vec3, vEdges []uint8, edges
 	return bool(C.box3d_compound_read_hull_arrays(C.int32_t(slot), C.int32_t(index), pPtr, vePtr, ePtr, fePtr, plPtr))
 }
 
-func CompoundGetMeshInfo(slot, index int32) (LocalTransform, Vec3, [4]int32, MeshHeader, bool) {
+func CompoundGetMeshInfo(slot, index int32) (LocalTransform, Vec3, int32, MeshHeader, bool) {
 	var xf LocalTransform
 	var sc Vec3
-	var mats [4]int32
+	var matCount C.int32_t
 	var hdr MeshHeader
 	ok := C.box3d_compound_get_mesh_info(
 		C.int32_t(slot), C.int32_t(index),
 		(*C.box3d_local_transform)(unsafe.Pointer(&xf)),
 		(*C.box3d_vec3)(unsafe.Pointer(&sc)),
-		(*C.int32_t)(unsafe.Pointer(&mats[0])),
+		&matCount,
 		(*C.box3d_mesh_header)(unsafe.Pointer(&hdr)),
 	)
-	return xf, sc, mats, hdr, bool(ok)
+	return xf, sc, int32(matCount), hdr, bool(ok)
+}
+
+// CompoundReadMeshMaterialIndices returns the material count of a compound mesh child, copying its
+// remap table into out when it is large enough, or -1.
+func CompoundReadMeshMaterialIndices(slot, index int32, out []int32) int32 {
+	var ptr *C.int32_t
+	if len(out) > 0 {
+		ptr = (*C.int32_t)(unsafe.Pointer(&out[0]))
+	}
+	return int32(C.box3d_compound_read_mesh_material_indices(C.int32_t(slot), C.int32_t(index), ptr, C.int32_t(len(out))))
 }
 
 func CompoundReadMeshArrays(slot, index int32, nodes []MeshNode, verts []Vec3, tris []MeshTriangle, mats []uint8, flags []uint8) bool {
@@ -598,4 +692,8 @@ func CreateCompoundShape(packedBody uint64, d ShapeDef, compoundSlot int32) (uin
 	var out C.uint64_t
 	status := C.box3d_create_compound_shape(C.uint64_t(packedBody), &cdef, matPtr, matCount, C.int32_t(compoundSlot), &out)
 	return uint64(out), int32(status)
+}
+
+func ShapeCheckCompoundSlot(packedShape uint64, compoundSlot int32) int32 {
+	return int32(C.box3d_shape_check_compound_slot(C.uint64_t(packedShape), C.int32_t(compoundSlot)))
 }

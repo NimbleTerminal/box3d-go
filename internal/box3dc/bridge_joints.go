@@ -81,17 +81,19 @@ type PrismaticJointDef struct {
 }
 
 type RevoluteJointDef struct {
-	Base           JointBaseDef
-	TargetAngle    float32
-	Hertz          float32
-	DampingRatio   float32
-	LowerAngle     float32
-	UpperAngle     float32
-	MaxMotorTorque float32
-	MotorSpeed     float32
-	EnableSpring   int32
-	EnableLimit    int32
-	EnableMotor    int32
+	Base            JointBaseDef
+	TargetAngle     float32
+	Hertz           float32
+	DampingRatio    float32
+	LowerAngle      float32
+	UpperAngle      float32
+	MaxMotorTorque  float32
+	MotorSpeed      float32
+	EnableSpring    int32
+	EnableLimit     int32
+	EnableMotor     int32
+	MaxSpringTorque float32
+	Pad             int32
 }
 
 type SphericalJointDef struct {
@@ -154,6 +156,51 @@ type MotionLockJointDef struct {
 	LockAngularXY int32
 }
 
+type MoverJointDef struct {
+	Base             JointBaseDef
+	LinVelX, LinVelY float32
+	LinVelZ          float32
+	MaxForce         float32
+}
+
+type PogoJointDef struct {
+	Base                JointBaseDef
+	NormalX, NormalY    float32
+	NormalZ             float32
+	Hertz               float32
+	DampingRatio        float32
+	RestLength          float32
+	MaxTensionForce     float32
+	MaxCompressionForce float32
+	Impulse             float32
+	Velocity            float32
+}
+
+type TireJointDef struct {
+	Base                   JointBaseDef
+	NormalX, NormalY       float32
+	NormalZ                float32
+	Radius                 float32
+	HalfWidth              float32
+	MaxSuspensionLength    float32
+	RestLength             float32
+	SuspensionHertz        float32
+	SuspensionDampingRatio float32
+	BumpDampingRatio       float32
+	MaxSuspensionForce     float32
+	BumpStopHertz          float32
+	BumpStopDampingRatio   float32
+	LateralFriction        float32
+	RollingFriction        float32
+	RollingResistance      float32
+	BrakeForce             float32
+	TireForceHeight        float32
+	SuspensionImpulse      float32
+	StopImpulse            float32
+	LateralImpulse         float32
+	RollingImpulse         float32
+}
+
 var (
 	_ [unsafe.Sizeof(JointBaseDef{}) - unsafe.Sizeof(C.box3d_joint_base_def{})]byte
 	_ [unsafe.Sizeof(C.box3d_joint_base_def{}) - unsafe.Sizeof(JointBaseDef{})]byte
@@ -175,6 +222,12 @@ var (
 	_ [unsafe.Sizeof(C.box3d_wheel_joint_def{}) - unsafe.Sizeof(WheelJointDef{})]byte
 	_ [unsafe.Sizeof(MotionLockJointDef{}) - unsafe.Sizeof(C.box3d_motion_lock_joint_def{})]byte
 	_ [unsafe.Sizeof(C.box3d_motion_lock_joint_def{}) - unsafe.Sizeof(MotionLockJointDef{})]byte
+	_ [unsafe.Sizeof(MoverJointDef{}) - unsafe.Sizeof(C.box3d_mover_joint_def{})]byte
+	_ [unsafe.Sizeof(C.box3d_mover_joint_def{}) - unsafe.Sizeof(MoverJointDef{})]byte
+	_ [unsafe.Sizeof(PogoJointDef{}) - unsafe.Sizeof(C.box3d_pogo_joint_def{})]byte
+	_ [unsafe.Sizeof(C.box3d_pogo_joint_def{}) - unsafe.Sizeof(PogoJointDef{})]byte
+	_ [unsafe.Sizeof(TireJointDef{}) - unsafe.Sizeof(C.box3d_tire_joint_def{})]byte
+	_ [unsafe.Sizeof(C.box3d_tire_joint_def{}) - unsafe.Sizeof(TireJointDef{})]byte
 )
 
 func CreateParallelJoint(packedWorld uint32, def ParallelJointDef) (uint64, int32) {
@@ -235,6 +288,32 @@ func CreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (uint64, 
 	var out C.uint64_t
 	st := C.box3d_create_motion_lock_joint(C.uint32_t(packedWorld), (*C.box3d_motion_lock_joint_def)(unsafe.Pointer(&def)), &out)
 	return uint64(out), int32(st)
+}
+
+func CreateMoverJoint(packedWorld uint32, def MoverJointDef) (uint64, int32) {
+	var out C.uint64_t
+	st := C.box3d_create_mover_joint(C.uint32_t(packedWorld), (*C.box3d_mover_joint_def)(unsafe.Pointer(&def)), &out)
+	return uint64(out), int32(st)
+}
+
+func CreatePogoJoint(packedWorld uint32, def PogoJointDef) (uint64, int32) {
+	var out C.uint64_t
+	st := C.box3d_create_pogo_joint(C.uint32_t(packedWorld), (*C.box3d_pogo_joint_def)(unsafe.Pointer(&def)), &out)
+	return uint64(out), int32(st)
+}
+
+func CreateTireJoint(packedWorld uint32, def TireJointDef) (uint64, int32) {
+	var out C.uint64_t
+	st := C.box3d_create_tire_joint(C.uint32_t(packedWorld), (*C.box3d_tire_joint_def)(unsafe.Pointer(&def)), &out)
+	return uint64(out), int32(st)
+}
+
+func JointTireSetContact(packedJoint uint64, px, py, pz, nx, ny, nz float32) int32 {
+	return int32(C.box3d_joint_tire_set_contact(
+		C.uint64_t(packedJoint),
+		C.float(px), C.float(py), C.float(pz),
+		C.float(nx), C.float(ny), C.float(nz),
+	))
 }
 
 func DestroyJoint(packedJoint uint64, wakeAttached bool) bool {

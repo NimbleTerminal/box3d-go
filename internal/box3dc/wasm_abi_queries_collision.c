@@ -11,8 +11,14 @@ typedef int box3d_wasm_abi_qc_nonempty_tu;
 
 #include "bridge.h"
 
+#include "box3d/constants.h"
+
 #include <stdint.h>
 #include <string.h>
+
+// Most proxy points a query export copies onto its stack. Go rejects larger proxies first.
+#define QC_MAX_PROXY_POINTS 128
+_Static_assert(QC_MAX_PROXY_POINTS == B3_MAX_SHAPE_CAST_POINTS, "QC_MAX_PROXY_POINTS must match B3_MAX_SHAPE_CAST_POINTS");
 
 #define BOX3D_WASM_EXPORT(name) __attribute__((export_name(name)))
 
@@ -148,11 +154,11 @@ int32_t box3d_wasm_world_overlap_aabb(uint32_t packedWorldId, int32_t callSlot) 
 
 BOX3D_WASM_EXPORT("box3d_wasm_world_overlap_shape")
 int32_t box3d_wasm_world_overlap_shape(uint32_t packedWorldId, double ox, double oy, double oz, int32_t ptCount, float radius, int32_t callSlot) {
-	if (ptCount <= 0 || ptCount > 64) return 0;
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
 	uint64_t cat, mask, fid;
 	char name[128];
 	qc_read_staged_filter(&cat, &mask, &fid, name);
-	box3d_vec3 pts[64];
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf + 152, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_tree_stats st = { 0 };
 	if (!box3d_world_overlap_shape(packedWorldId, (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, cat, mask, fid, name, callSlot, &st)) return 0;
@@ -173,14 +179,67 @@ int32_t box3d_wasm_world_cast_ray(uint32_t packedWorldId, double ox, double oy, 
 
 BOX3D_WASM_EXPORT("box3d_wasm_world_cast_shape")
 int32_t box3d_wasm_world_cast_shape(uint32_t packedWorldId, double ox, double oy, double oz, int32_t ptCount, float radius, float tx, float ty, float tz, int32_t callSlot) {
-	if (ptCount <= 0 || ptCount > 64) return 0;
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
 	uint64_t cat, mask, fid;
 	char name[128];
 	qc_read_staged_filter(&cat, &mask, &fid, name);
-	box3d_vec3 pts[64];
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf + 152, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_tree_stats st = { 0 };
 	if (!box3d_world_cast_shape(packedWorldId, (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, tx, ty, tz, cat, mask, fid, name, callSlot, &st)) return 0;
+	memcpy(g_wasm_qc_buf, &st, sizeof(st));
+	return 1;
+}
+
+// Static-body-only variants. Same staging layout as their general counterparts.
+BOX3D_WASM_EXPORT("box3d_wasm_world_overlap_aabb_static")
+int32_t box3d_wasm_world_overlap_aabb_static(uint32_t packedWorldId, int32_t callSlot) {
+	uint64_t cat, mask, fid;
+	char name[128];
+	qc_read_staged_filter(&cat, &mask, &fid, name);
+	box3d_aabb aabb;
+	memcpy(&aabb, g_wasm_qc_buf + 152, sizeof(aabb));
+	box3d_tree_stats st = { 0 };
+	if (!box3d_world_overlap_aabb_static(packedWorldId, &aabb, cat, mask, fid, name, callSlot, &st)) return 0;
+	memcpy(g_wasm_qc_buf, &st, sizeof(st));
+	return 1;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_world_overlap_shape_static")
+int32_t box3d_wasm_world_overlap_shape_static(uint32_t packedWorldId, double ox, double oy, double oz, int32_t ptCount, float radius, int32_t callSlot) {
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	uint64_t cat, mask, fid;
+	char name[128];
+	qc_read_staged_filter(&cat, &mask, &fid, name);
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
+	memcpy(pts, g_wasm_qc_buf + 152, (size_t)ptCount * sizeof(box3d_vec3));
+	box3d_tree_stats st = { 0 };
+	if (!box3d_world_overlap_shape_static(packedWorldId, (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, cat, mask, fid, name, callSlot, &st)) return 0;
+	memcpy(g_wasm_qc_buf, &st, sizeof(st));
+	return 1;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_world_cast_ray_static")
+int32_t box3d_wasm_world_cast_ray_static(uint32_t packedWorldId, double ox, double oy, double oz, float tx, float ty, float tz, int32_t callSlot) {
+	uint64_t cat, mask, fid;
+	char name[128];
+	qc_read_staged_filter(&cat, &mask, &fid, name);
+	box3d_tree_stats st = { 0 };
+	if (!box3d_world_cast_ray_static(packedWorldId, (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, tx, ty, tz, cat, mask, fid, name, callSlot, &st)) return 0;
+	memcpy(g_wasm_qc_buf, &st, sizeof(st));
+	return 1;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_world_cast_shape_static")
+int32_t box3d_wasm_world_cast_shape_static(uint32_t packedWorldId, double ox, double oy, double oz, int32_t ptCount, float radius, float tx, float ty, float tz, int32_t callSlot) {
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	uint64_t cat, mask, fid;
+	char name[128];
+	qc_read_staged_filter(&cat, &mask, &fid, name);
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
+	memcpy(pts, g_wasm_qc_buf + 152, (size_t)ptCount * sizeof(box3d_vec3));
+	box3d_tree_stats st = { 0 };
+	if (!box3d_world_cast_shape_static(packedWorldId, (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, tx, ty, tz, cat, mask, fid, name, callSlot, &st)) return 0;
 	memcpy(g_wasm_qc_buf, &st, sizeof(st));
 	return 1;
 }
@@ -242,12 +301,12 @@ int32_t box3d_wasm_body_cast_ray(uint32_t hi, uint32_t lo, double ox, double oy,
 
 BOX3D_WASM_EXPORT("box3d_wasm_body_cast_shape")
 int32_t box3d_wasm_body_cast_shape(uint32_t hi, uint32_t lo, double ox, double oy, double oz, int32_t ptCount, float radius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	if (ptCount <= 0 || ptCount > 64) return 0;
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
 	uint64_t cat, mask, fid;
 	char name[128];
 	qc_read_staged_filter(&cat, &mask, &fid, name);
 	box3d_transform bxf = qc_read_world_xf(152);
-	box3d_vec3 pts[64];
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf + 192, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_body_cast_result res;
 	if (!box3d_body_cast_shape(qc_pack_u64(hi, lo), (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, tx, ty, tz, cat, mask, fid, name, maxFraction, canEncroach != 0, &bxf, &res)) return 0;
@@ -257,12 +316,12 @@ int32_t box3d_wasm_body_cast_shape(uint32_t hi, uint32_t lo, double ox, double o
 
 BOX3D_WASM_EXPORT("box3d_wasm_body_overlap_shape")
 int32_t box3d_wasm_body_overlap_shape(uint32_t hi, uint32_t lo, double ox, double oy, double oz, int32_t ptCount, float radius) {
-	if (ptCount <= 0 || ptCount > 64) return -1;
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return -1;
 	uint64_t cat, mask, fid;
 	char name[128];
 	qc_read_staged_filter(&cat, &mask, &fid, name);
 	box3d_transform bxf = qc_read_world_xf(152);
-	box3d_vec3 pts[64];
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf + 192, (size_t)ptCount * sizeof(box3d_vec3));
 	bool ov = false;
 	if (!box3d_body_overlap_shape(qc_pack_u64(hi, lo), (box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz, pts, ptCount, radius, cat, mask, fid, name, &bxf, &ov)) return -1;
@@ -286,6 +345,34 @@ int32_t box3d_wasm_body_collide_mover(
 		c1x, c1y, c1z, c2x, c2y, c2z, radius,
 		cat, mask, fid, name, &bxf, outPlanes, planeCapacity
 	);
+}
+
+// Body transforms are staged at g_wasm_qc_buf[152..192] (start) and [192..232] (end); the
+// box3d_body_toi_result is written to [0..48].
+BOX3D_WASM_EXPORT("box3d_wasm_body_time_of_impact_mover")
+int32_t box3d_wasm_body_time_of_impact_mover(
+	uint32_t hi, uint32_t lo,
+	double ox, double oy, double oz,
+	float c1x, float c1y, float c1z, float c2x, float c2y, float c2z, float radius,
+	float tx, float ty, float tz
+) {
+	uint64_t cat, mask, fid;
+	char name[128];
+	qc_read_staged_filter(&cat, &mask, &fid, name);
+	box3d_transform bxf1 = qc_read_world_xf(152);
+	box3d_transform bxf2 = qc_read_world_xf(192);
+	box3d_body_toi_result res;
+	if (!box3d_body_time_of_impact_mover(
+		qc_pack_u64(hi, lo),
+		(box3d_pos_scalar)ox, (box3d_pos_scalar)oy, (box3d_pos_scalar)oz,
+		c1x, c1y, c1z, c2x, c2y, c2z, radius,
+		tx, ty, tz,
+		cat, mask, fid, name, &bxf1, &bxf2, &res
+	)) {
+		return 0;
+	}
+	memcpy(g_wasm_qc_buf, &res, sizeof(res));
+	return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -616,10 +703,14 @@ int32_t box3d_wasm_ray_cast_compound(int32_t compoundSlot, float ox, float oy, f
 	return 1;
 }
 
-// For local shape casts, g_wasm_qc_buf[0..] holds proxy points (up to 64 * 12 = 768 bytes), and output overwrites [0..48].
+// For local shape casts, g_wasm_qc_buf[0..] holds proxy points (up to QC_MAX_PROXY_POINTS * 12 = 1536 bytes), and output overwrites [0..48].
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_sphere")
 void box3d_wasm_shape_cast_sphere(float cx, float cy, float cz, float r, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) {
+		memset(g_wasm_qc_buf, 0, sizeof(box3d_cast_output));
+		return;
+	}
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	box3d_shape_cast_sphere(cx, cy, cz, r, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out);
@@ -628,7 +719,11 @@ void box3d_wasm_shape_cast_sphere(float cx, float cy, float cz, float r, int32_t
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_capsule")
 void box3d_wasm_shape_cast_capsule(float c1x, float c1y, float c1z, float c2x, float c2y, float c2z, float r, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) {
+		memset(g_wasm_qc_buf, 0, sizeof(box3d_cast_output));
+		return;
+	}
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	box3d_shape_cast_capsule(c1x, c1y, c1z, c2x, c2y, c2z, r, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out);
@@ -637,7 +732,8 @@ void box3d_wasm_shape_cast_capsule(float c1x, float c1y, float c1z, float c2x, f
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_hull")
 int32_t box3d_wasm_shape_cast_hull(int32_t hullSlot, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	if (!box3d_shape_cast_hull(hullSlot, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out)) return 0;
@@ -647,7 +743,8 @@ int32_t box3d_wasm_shape_cast_hull(int32_t hullSlot, int32_t ptCount, float prox
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_mesh")
 int32_t box3d_wasm_shape_cast_mesh(int32_t meshSlot, float sx, float sy, float sz, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	if (!box3d_shape_cast_mesh(meshSlot, sx, sy, sz, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out)) return 0;
@@ -657,7 +754,8 @@ int32_t box3d_wasm_shape_cast_mesh(int32_t meshSlot, float sx, float sy, float s
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_hf")
 int32_t box3d_wasm_shape_cast_hf(int32_t hfSlot, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	if (!box3d_shape_cast_hf(hfSlot, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out)) return 0;
@@ -667,7 +765,8 @@ int32_t box3d_wasm_shape_cast_hf(int32_t hfSlot, int32_t ptCount, float proxyRad
 
 BOX3D_WASM_EXPORT("box3d_wasm_shape_cast_compound")
 int32_t box3d_wasm_shape_cast_compound(int32_t compoundSlot, int32_t ptCount, float proxyRadius, float tx, float ty, float tz, float maxFraction, int32_t canEncroach) {
-	box3d_vec3 pts[64];
+	if (ptCount <= 0 || ptCount > QC_MAX_PROXY_POINTS) return 0;
+	box3d_vec3 pts[QC_MAX_PROXY_POINTS];
 	memcpy(pts, g_wasm_qc_buf, (size_t)ptCount * sizeof(box3d_vec3));
 	box3d_cast_output out;
 	if (!box3d_shape_cast_compound(compoundSlot, pts, ptCount, proxyRadius, tx, ty, tz, maxFraction, canEncroach != 0, &out)) return 0;
@@ -848,6 +947,36 @@ int32_t box3d_wasm_collide_triangle_and_hull(int32_t hullSlotB, int32_t enableSp
 	memcpy(g_wasm_qc_buf + 0, &cache, 8);
 	memcpy(g_wasm_qc_buf + 16, &out, QC_MANIFOLD_BYTES(out));
 	return 1;
+}
+
+// Mesh-vs-convex manifolds: the box3d_local_transform is staged at g_wasm_qc_buf[0..28] and up to
+// BOX3D_MAX_MESH_MANIFOLDS box3d_manifold structs (268 bytes each) are written back from [0].
+_Static_assert(BOX3D_MAX_MESH_MANIFOLDS * sizeof(box3d_manifold) <= sizeof(g_wasm_qc_buf), "mesh manifolds must fit the query buffer");
+
+BOX3D_WASM_EXPORT("box3d_wasm_collide_mesh_and_hull")
+int32_t box3d_wasm_collide_mesh_and_hull(int32_t meshSlotA, float sx, float sy, float sz, int32_t hullSlotB, int32_t enableSpeculative, int32_t handleGhosts, int32_t capacity) {
+	box3d_local_transform xf;
+	memcpy(&xf, g_wasm_qc_buf, sizeof(xf));
+	box3d_manifold out[BOX3D_MAX_MESH_MANIFOLDS];
+	if (capacity > BOX3D_MAX_MESH_MANIFOLDS) capacity = BOX3D_MAX_MESH_MANIFOLDS;
+	int32_t n = box3d_collide_mesh_and_hull(meshSlotA, sx, sy, sz, hullSlotB, &xf, enableSpeculative != 0, handleGhosts != 0, out, capacity);
+	if (n > 0) {
+		memcpy(g_wasm_qc_buf, out, (size_t)n * sizeof(box3d_manifold));
+	}
+	return n;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_collide_mesh_and_sphere")
+int32_t box3d_wasm_collide_mesh_and_sphere(int32_t meshSlotA, float sx, float sy, float sz, float bx, float by, float bz, float br, int32_t enableSpeculative, int32_t handleGhosts, int32_t capacity) {
+	box3d_local_transform xf;
+	memcpy(&xf, g_wasm_qc_buf, sizeof(xf));
+	box3d_manifold out[BOX3D_MAX_MESH_MANIFOLDS];
+	if (capacity > BOX3D_MAX_MESH_MANIFOLDS) capacity = BOX3D_MAX_MESH_MANIFOLDS;
+	int32_t n = box3d_collide_mesh_and_sphere(meshSlotA, sx, sy, sz, bx, by, bz, br, &xf, enableSpeculative != 0, handleGhosts != 0, out, capacity);
+	if (n > 0) {
+		memcpy(g_wasm_qc_buf, out, (size_t)n * sizeof(box3d_manifold));
+	}
+	return n;
 }
 
 #endif

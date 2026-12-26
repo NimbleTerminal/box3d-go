@@ -159,6 +159,15 @@ type WorldDef struct {
 	ContactDampingRatio  float32
 	ContactSpeed         float32
 	MaximumLinearSpeed   float32
+	// RestitutionIterations is the number of restitution solver iterations, in
+	// [0, MaxRestitutionIterations]. The default is 2.
+	RestitutionIterations int
+	// EnableRestitutionPropagation lets restitution propagate through stacked and chained
+	// contacts. Off by default.
+	EnableRestitutionPropagation bool
+	// IsotropicInertiaTolerance is the tolerance, in [0, 1], below which a body's inertia is
+	// treated as isotropic and gyroscopic torque is skipped. The default is 0.2.
+	IsotropicInertiaTolerance float32
 
 	// WorkerCount sets the number of threads used during World.Step.
 	// 0 or 1 runs single-threaded; values in [2, MaxWorkers] activate Box3D's
@@ -186,17 +195,19 @@ type WorldDef struct {
 // DefaultWorldDef returns a WorldDef populated with Box3D's default parameters.
 func DefaultWorldDef() WorldDef {
 	return WorldDef{
-		Gravity:              Vec3{X: 0, Y: -10, Z: 0},
-		RestitutionThreshold: 1.0,
-		HitEventThreshold:    1.0,
-		ContactHertz:         30.0,
-		ContactDampingRatio:  10.0,
-		ContactSpeed:         3.0,
-		MaximumLinearSpeed:   400.0,
-		WorkerCount:          1,
-		EnableSleep:          true,
-		EnableContinuous:     true,
-		initialized:          true,
+		Gravity:                   Vec3{X: 0, Y: -10, Z: 0},
+		RestitutionThreshold:      1.0,
+		HitEventThreshold:         1.0,
+		ContactHertz:              30.0,
+		ContactDampingRatio:       10.0,
+		ContactSpeed:              3.0,
+		MaximumLinearSpeed:        400.0,
+		RestitutionIterations:     2,
+		IsotropicInertiaTolerance: 0.2,
+		WorkerCount:               1,
+		EnableSleep:               true,
+		EnableContinuous:          true,
+		initialized:               true,
 	}
 }
 
@@ -226,15 +237,19 @@ const (
 
 // BodyDef configures a new Body. Always start from DefaultBodyDef().
 type BodyDef struct {
-	Type                   BodyType
-	Position               Pos
-	Rotation               Quat
-	LinearVelocity         Vec3
-	AngularVelocity        Vec3
-	LinearDamping          float32
-	AngularDamping         float32
-	GravityScale           float32
-	SleepThreshold         float32
+	Type            BodyType
+	Position        Pos
+	Rotation        Quat
+	LinearVelocity  Vec3
+	AngularVelocity Vec3
+	LinearDamping   float32
+	AngularDamping  float32
+	GravityScale    float32
+	SleepThreshold  float32
+	// SafetyFactor is the continuous collision safety factor: a body that could tunnel after
+	// moving N meters gets continuous collision once it moves more than SafetyFactor * N in a
+	// step. Recommended range [0.01, 0.5]; the default is 0.5.
+	SafetyFactor           float32
 	FixedRotation          bool
 	EnableSleep            bool
 	IsAwake                bool
@@ -256,6 +271,7 @@ func DefaultBodyDef() BodyDef {
 		Rotation:               IdentityQuat(),
 		GravityScale:           1.0,
 		SleepThreshold:         0.05,
+		SafetyFactor:           0.5,
 		EnableSleep:            true,
 		IsAwake:                true,
 		IsEnabled:              true,
@@ -326,6 +342,11 @@ type ShapeDef struct {
 	EnablePreSolveEvents  bool
 	InvokeContactCreation bool
 	UpdateBodyMass        bool
+	// EnableSpeculativeContact lets the shape generate speculative contacts ahead of a
+	// collision. On by default.
+	EnableSpeculativeContact bool
+	// Name is an optional debug name for the shape, truncated to MaxShapeNameLength bytes.
+	Name string
 
 	initialized bool
 }
@@ -335,15 +356,16 @@ type ShapeDef struct {
 func DefaultShapeDef() ShapeDef {
 	lu := float32(currentLengthUnits())
 	return ShapeDef{
-		Friction:              0.6,
-		Restitution:           0.0,
-		RollingResistance:     0.0,
-		Density:               1000.0 / (lu * lu * lu),
-		ExplosionScale:        1.0,
-		Filter:                DefaultFilter(),
-		InvokeContactCreation: true,
-		UpdateBodyMass:        true,
-		initialized:           true,
+		Friction:                 0.6,
+		Restitution:              0.0,
+		RollingResistance:        0.0,
+		Density:                  1000.0 / (lu * lu * lu),
+		ExplosionScale:           1.0,
+		Filter:                   DefaultFilter(),
+		InvokeContactCreation:    true,
+		UpdateBodyMass:           true,
+		EnableSpeculativeContact: true,
+		initialized:              true,
 	}
 }
 
@@ -429,6 +451,10 @@ type MeshDef struct {
 
 	// IdentifyEdges computes shared-edge concavity flags to prevent internal-edge ghost collisions.
 	IdentifyEdges bool
+
+	// ClockWiseWinding declares that Indices list each triangle clockwise when seen from its front
+	// (collision) side; the default is counter-clockwise. It flips every triangle's normal.
+	ClockWiseWinding bool
 
 	initialized bool
 }

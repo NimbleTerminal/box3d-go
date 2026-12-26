@@ -12,28 +12,29 @@ import (
 type wasmJointExports struct {
 	jntPtr uint32
 
-	createJoint        js.Value
-	destroyJoint       js.Value
-	jointIsValid       js.Value
-	jointGetType       js.Value
-	jointGetBody       js.Value
-	jointGetLocalFrame js.Value
-	jointSetLocalFrame js.Value
-	jointWakeBodies    js.Value
-	jointGetBool       js.Value
-	jointSetBool       js.Value
-	jointGetF32        js.Value
-	jointSetF32        js.Value
-	jointGetF32x2      js.Value
-	jointSetF32x2      js.Value
-	jointGetVec3       js.Value
-	jointSetVec3       js.Value
-	jointGetQuat       js.Value
-	jointSetQuat       js.Value
-	worldJointEventCnt js.Value
-	worldReadJointEvts js.Value
-	bodyGetJointCnt    js.Value
-	bodyGetJoints      js.Value
+	createJoint         js.Value
+	destroyJoint        js.Value
+	jointIsValid        js.Value
+	jointGetType        js.Value
+	jointGetBody        js.Value
+	jointGetLocalFrame  js.Value
+	jointSetLocalFrame  js.Value
+	jointWakeBodies     js.Value
+	jointTireSetContact js.Value
+	jointGetBool        js.Value
+	jointSetBool        js.Value
+	jointGetF32         js.Value
+	jointSetF32         js.Value
+	jointGetF32x2       js.Value
+	jointSetF32x2       js.Value
+	jointGetVec3        js.Value
+	jointSetVec3        js.Value
+	jointGetQuat        js.Value
+	jointSetQuat        js.Value
+	worldJointEventCnt  js.Value
+	worldReadJointEvts  js.Value
+	bodyGetJointCnt     js.Value
+	bodyGetJoints       js.Value
 }
 
 var (
@@ -47,29 +48,30 @@ func b3wasmJnt() (*wasmExports, *wasmJointExports) {
 	wasmJntOnce.Do(func() {
 		mod := js.Global().Get("__box3d")
 		wxJnt = wasmJointExports{
-			jntPtr:             uint32(mod.Get("box3d_wasm_jnt_buf").Invoke().Int()),
-			createJoint:        mod.Get("box3d_wasm_create_joint"),
-			destroyJoint:       mod.Get("box3d_wasm_destroy_joint"),
-			jointIsValid:       mod.Get("box3d_wasm_joint_is_valid"),
-			jointGetType:       mod.Get("box3d_wasm_joint_get_type"),
-			jointGetBody:       mod.Get("box3d_wasm_joint_get_body"),
-			jointGetLocalFrame: mod.Get("box3d_wasm_joint_get_local_frame"),
-			jointSetLocalFrame: mod.Get("box3d_wasm_joint_set_local_frame"),
-			jointWakeBodies:    mod.Get("box3d_wasm_joint_wake_bodies"),
-			jointGetBool:       mod.Get("box3d_wasm_joint_get_bool"),
-			jointSetBool:       mod.Get("box3d_wasm_joint_set_bool"),
-			jointGetF32:        mod.Get("box3d_wasm_joint_get_f32"),
-			jointSetF32:        mod.Get("box3d_wasm_joint_set_f32"),
-			jointGetF32x2:      mod.Get("box3d_wasm_joint_get_f32x2"),
-			jointSetF32x2:      mod.Get("box3d_wasm_joint_set_f32x2"),
-			jointGetVec3:       mod.Get("box3d_wasm_joint_get_vec3"),
-			jointSetVec3:       mod.Get("box3d_wasm_joint_set_vec3"),
-			jointGetQuat:       mod.Get("box3d_wasm_joint_get_quat"),
-			jointSetQuat:       mod.Get("box3d_wasm_joint_set_quat"),
-			worldJointEventCnt: mod.Get("box3d_wasm_world_get_joint_event_count"),
-			worldReadJointEvts: mod.Get("box3d_wasm_world_read_joint_events"),
-			bodyGetJointCnt:    mod.Get("box3d_wasm_body_get_joint_count"),
-			bodyGetJoints:      mod.Get("box3d_wasm_body_get_joints"),
+			jntPtr:              uint32(mod.Get("box3d_wasm_jnt_buf").Invoke().Int()),
+			createJoint:         mod.Get("box3d_wasm_create_joint"),
+			destroyJoint:        mod.Get("box3d_wasm_destroy_joint"),
+			jointIsValid:        mod.Get("box3d_wasm_joint_is_valid"),
+			jointGetType:        mod.Get("box3d_wasm_joint_get_type"),
+			jointGetBody:        mod.Get("box3d_wasm_joint_get_body"),
+			jointGetLocalFrame:  mod.Get("box3d_wasm_joint_get_local_frame"),
+			jointSetLocalFrame:  mod.Get("box3d_wasm_joint_set_local_frame"),
+			jointWakeBodies:     mod.Get("box3d_wasm_joint_wake_bodies"),
+			jointTireSetContact: mod.Get("box3d_wasm_joint_tire_set_contact"),
+			jointGetBool:        mod.Get("box3d_wasm_joint_get_bool"),
+			jointSetBool:        mod.Get("box3d_wasm_joint_set_bool"),
+			jointGetF32:         mod.Get("box3d_wasm_joint_get_f32"),
+			jointSetF32:         mod.Get("box3d_wasm_joint_set_f32"),
+			jointGetF32x2:       mod.Get("box3d_wasm_joint_get_f32x2"),
+			jointSetF32x2:       mod.Get("box3d_wasm_joint_set_f32x2"),
+			jointGetVec3:        mod.Get("box3d_wasm_joint_get_vec3"),
+			jointSetVec3:        mod.Get("box3d_wasm_joint_set_vec3"),
+			jointGetQuat:        mod.Get("box3d_wasm_joint_get_quat"),
+			jointSetQuat:        mod.Get("box3d_wasm_joint_set_quat"),
+			worldJointEventCnt:  mod.Get("box3d_wasm_world_get_joint_event_count"),
+			worldReadJointEvts:  mod.Get("box3d_wasm_world_read_joint_events"),
+			bodyGetJointCnt:     mod.Get("box3d_wasm_body_get_joint_count"),
+			bodyGetJoints:       mod.Get("box3d_wasm_body_get_joints"),
 		}
 	})
 	return e, &wxJnt
@@ -225,7 +227,9 @@ func backendCreateRevoluteJoint(packedWorld uint32, def RevoluteJointDef) (uint6
 	jntPutBoolI32(124, def.EnableSpring)
 	jntPutBoolI32(128, def.EnableLimit)
 	jntPutBoolI32(132, def.EnableMotor)
-	return jntInvokeCreate(e, j, packedWorld, RevoluteJoint, 136)
+	jntPutF32(136, def.MaxSpringTorque)
+	jntPutI32(140, 0)
+	return jntInvokeCreate(e, j, packedWorld, RevoluteJoint, 144)
 }
 
 func backendCreateSphericalJoint(packedWorld uint32, def SphericalJointDef) (uint64, int32) {
@@ -294,6 +298,70 @@ func backendCreateMotionLockJoint(packedWorld uint32, def MotionLockJointDef) (u
 	jntPutBoolI32(104, def.LockLinearZ)
 	jntPutBoolI32(108, def.LockAngularXY)
 	return jntInvokeCreate(e, j, packedWorld, MotionLockJoint, 112)
+}
+
+func backendCreateMoverJoint(packedWorld uint32, def MoverJointDef) (uint64, int32) {
+	e, j := b3wasmJnt()
+	jntWriteBaseDef(def.Base)
+	jntPutF32(96, def.LinearVelocity.X)
+	jntPutF32(100, def.LinearVelocity.Y)
+	jntPutF32(104, def.LinearVelocity.Z)
+	jntPutF32(108, def.MaxForce)
+	return jntInvokeCreate(e, j, packedWorld, MoverJoint, 112)
+}
+
+func backendCreatePogoJoint(packedWorld uint32, def PogoJointDef) (uint64, int32) {
+	e, j := b3wasmJnt()
+	jntWriteBaseDef(def.Base)
+	jntPutF32(96, def.Normal.X)
+	jntPutF32(100, def.Normal.Y)
+	jntPutF32(104, def.Normal.Z)
+	jntPutF32(108, def.Hertz)
+	jntPutF32(112, def.DampingRatio)
+	jntPutF32(116, def.RestLength)
+	jntPutF32(120, def.MaxTensionForce)
+	jntPutF32(124, def.MaxCompressionForce)
+	jntPutF32(128, def.Impulse)
+	jntPutF32(132, def.Velocity)
+	return jntInvokeCreate(e, j, packedWorld, PogoJoint, 136)
+}
+
+func backendCreateTireJoint(packedWorld uint32, def TireJointDef) (uint64, int32) {
+	e, j := b3wasmJnt()
+	jntWriteBaseDef(def.Base)
+	jntPutF32(96, def.Normal.X)
+	jntPutF32(100, def.Normal.Y)
+	jntPutF32(104, def.Normal.Z)
+	jntPutF32(108, def.Radius)
+	jntPutF32(112, def.HalfWidth)
+	jntPutF32(116, def.MaxSuspensionLength)
+	jntPutF32(120, def.RestLength)
+	jntPutF32(124, def.SuspensionHertz)
+	jntPutF32(128, def.SuspensionDampingRatio)
+	jntPutF32(132, def.BumpDampingRatio)
+	jntPutF32(136, def.MaxSuspensionForce)
+	jntPutF32(140, def.BumpStopHertz)
+	jntPutF32(144, def.BumpStopDampingRatio)
+	jntPutF32(148, def.LateralFriction)
+	jntPutF32(152, def.RollingFriction)
+	jntPutF32(156, def.RollingResistance)
+	jntPutF32(160, def.BrakeForce)
+	jntPutF32(164, def.TireForceHeight)
+	jntPutF32(168, def.SuspensionImpulse)
+	jntPutF32(172, def.StopImpulse)
+	jntPutF32(176, def.LateralImpulse)
+	jntPutF32(180, def.RollingImpulse)
+	return jntInvokeCreate(e, j, packedWorld, TireJoint, 184)
+}
+
+func backendJointTireSetContact(packedJoint uint64, localPointA, normal Vec3) int32 {
+	_, j := b3wasmJnt()
+	hi, lo := splitU64(packedJoint)
+	return int32(j.jointTireSetContact.Invoke(
+		hi, lo,
+		float64(localPointA.X), float64(localPointA.Y), float64(localPointA.Z),
+		float64(normal.X), float64(normal.Y), float64(normal.Z),
+	).Int())
 }
 
 func backendDestroyJoint(packedJoint uint64, wakeAttached bool) bool {

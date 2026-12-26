@@ -402,6 +402,12 @@ bool box3d_rec_player_step_frame(int32_t slot, bool* outStepped) {
 	return true;
 }
 
+bool box3d_rec_player_sub_step_frame(int32_t slot) {
+	if (slot < 0 || slot >= BOX3D_MAX_REC_PLAYERS || g_player_slots[slot] == NULL) return false;
+	b3RecPlayer_SubStepFrame(g_player_slots[slot]);
+	return true;
+}
+
 bool box3d_rec_player_restart(int32_t slot) {
 	if (slot < 0 || slot >= BOX3D_MAX_REC_PLAYERS || g_player_slots[slot] == NULL) return false;
 	b3RecPlayer_Restart(g_player_slots[slot]);
@@ -432,6 +438,11 @@ int32_t box3d_rec_player_get_frame_count(int32_t slot) {
 bool box3d_rec_player_is_at_end(int32_t slot) {
 	if (slot < 0 || slot >= BOX3D_MAX_REC_PLAYERS || g_player_slots[slot] == NULL) return true;
 	return b3RecPlayer_IsAtEnd(g_player_slots[slot]);
+}
+
+bool box3d_rec_player_is_at_pre_step(int32_t slot) {
+	if (slot < 0 || slot >= BOX3D_MAX_REC_PLAYERS || g_player_slots[slot] == NULL) return false;
+	return b3RecPlayer_IsAtPreStep(g_player_slots[slot]);
 }
 
 bool box3d_rec_player_has_diverged(int32_t slot) {

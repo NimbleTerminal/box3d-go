@@ -103,6 +103,25 @@ int32_t box3d_wasm_create_joint(uint32_t packedWorldId, int32_t jointType) {
 		st = box3d_create_motion_lock_joint(packedWorldId, &d, &outPacked);
 		break;
 	}
+	case (int32_t)b3_moverJoint: {
+		box3d_mover_joint_def d;
+		memcpy(&d, g_wasm_jnt_buf, sizeof(d));
+		st = box3d_create_mover_joint(packedWorldId, &d, &outPacked);
+		break;
+	}
+	case (int32_t)b3_pogoJoint: {
+		box3d_pogo_joint_def d;
+		memcpy(&d, g_wasm_jnt_buf, sizeof(d));
+		st = box3d_create_pogo_joint(packedWorldId, &d, &outPacked);
+		break;
+	}
+	case (int32_t)b3_tireJoint: {
+		box3d_tire_joint_def d;
+		_Static_assert(sizeof(d) <= 256, "joint defs must fit below the id slot at offset 256");
+		memcpy(&d, g_wasm_jnt_buf, sizeof(d));
+		st = box3d_create_tire_joint(packedWorldId, &d, &outPacked);
+		break;
+	}
 	default:
 		return BOX3D_STATUS_INVALID_CONFIG;
 	}
@@ -162,6 +181,11 @@ int32_t box3d_wasm_joint_set_local_frame(uint32_t jHi, uint32_t jLo, int32_t isB
 BOX3D_WASM_EXPORT("box3d_wasm_joint_wake_bodies")
 int32_t box3d_wasm_joint_wake_bodies(uint32_t jHi, uint32_t jLo) {
 	return box3d_joint_wake_bodies(jnt_pack_u64(jHi, jLo));
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_joint_tire_set_contact")
+int32_t box3d_wasm_joint_tire_set_contact(uint32_t jHi, uint32_t jLo, float px, float py, float pz, float nx, float ny, float nz) {
+	return box3d_joint_tire_set_contact(jnt_pack_u64(jHi, jLo), px, py, pz, nx, ny, nz);
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_joint_get_bool")

@@ -68,6 +68,10 @@ var (
 	// ErrInvalidStep indicates an invalid timestep or substep count passed to World.Step.
 	ErrInvalidStep = errors.New("box3d: invalid step parameters")
 
+	// ErrStepTasksPending indicates World.ContinueStep was called before every task that must be
+	// finished in the current batch had completed StepTask.Run.
+	ErrStepTasksPending = errors.New("box3d: step tasks of the current batch are still pending")
+
 	// ErrInvalidGeometry indicates non-positive, out-of-bounds, or mass-overflowing shape geometry.
 	ErrInvalidGeometry = errors.New("box3d: invalid shape geometry")
 

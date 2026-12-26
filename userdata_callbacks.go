@@ -89,6 +89,9 @@ type worldCallbackSet struct {
 var (
 	worldStepDepth  [MaxWorlds]atomic.Int32
 	worldQueryDepth [MaxWorlds]atomic.Int32
+	// worldStaticQueryDepth counts in-flight static-only queries (World.*Static). They block
+	// mutations like any query, but not World.Step, which upstream allows to run concurrently.
+	worldStaticQueryDepth [MaxWorlds]atomic.Int32
 
 	worldCallbacksMu sync.Mutex
 	worldCallbacks   [MaxWorlds]atomic.Pointer[worldCallbackSet]
@@ -141,12 +144,31 @@ func endWorldQuery(world0 uint16) {
 	}
 }
 
+func beginWorldStaticQuery(world0 uint16) {
+	if int(world0) < MaxWorlds {
+		worldStaticQueryDepth[world0].Add(1)
+	}
+}
+
+func endWorldStaticQuery(world0 uint16) {
+	if int(world0) < MaxWorlds {
+		worldStaticQueryDepth[world0].Add(-1)
+	}
+}
+
 func isWorldStepLocked(world0 uint16) bool {
 	return int(world0) < MaxWorlds && worldStepDepth[world0].Load() > 0
 }
 
-func isWorldMutationLocked(world0 uint16) bool {
+// isWorldStepBlocked reports whether a new step may not start on the world: it is already
+// stepping, or a general query is in flight. In-flight static-only queries do not block a step.
+func isWorldStepBlocked(world0 uint16) bool {
 	return int(world0) < MaxWorlds && (worldStepDepth[world0].Load() > 0 || worldQueryDepth[world0].Load() > 0)
+}
+
+func isWorldMutationLocked(world0 uint16) bool {
+	return int(world0) < MaxWorlds &&
+		(worldStepDepth[world0].Load() > 0 || worldQueryDepth[world0].Load() > 0 || worldStaticQueryDepth[world0].Load() > 0)
 }
 
 func allocCallSlot(fn any) int32 {

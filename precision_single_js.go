@@ -5,5 +5,5 @@ package box3d
 const (
 	wasmTransformSize       = 28
 	wasmBodyMoveEventSize   = 44
-	wasmContactHitEventSize = 80
+	wasmContactHitEventSize = 128
 )

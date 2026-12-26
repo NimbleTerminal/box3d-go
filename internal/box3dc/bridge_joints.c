@@ -7,6 +7,7 @@
 
 #include "bridge.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -58,6 +59,58 @@ static int32_t jnt_check(uint64_t packedJointId, int32_t expectedType, b3JointId
 	}
 	*outJid = jid;
 	return BOX3D_STATUS_OK;
+}
+
+// Largest speed change a seeded (warm-start) joint impulse may cause on a dynamic body. Seeds are
+// applied verbatim on the next step, so an oversized one would overflow float32 velocity math.
+#define JNT_MAX_SEED_LINEAR_DV 1.0e6
+#define JNT_MAX_SEED_ANGULAR_DV 1.0e9
+
+static bool jnt_is_unit_vec3(float x, float y, float z) {
+	b3Vec3 v = { x, y, z };
+	return b3IsValidVec3(v) && b3IsNormalized(v);
+}
+
+static bool jnt_is_nonneg(float v) {
+	return b3IsValidFloat(v) && v >= 0.0f;
+}
+
+// Checks that applying absImpulse to bid at localAnchor (plus extraArm of slack on the lever arm)
+// keeps its linear and angular velocity change within the seed limits.
+static bool jnt_is_safe_seed_impulse(b3BodyId bid, b3Vec3 localAnchor, double extraArm, double absImpulse) {
+	if (!isfinite(absImpulse) || !isfinite(extraArm)) {
+		return false;
+	}
+	if (absImpulse == 0.0 || b3Body_GetType(bid) != b3_dynamicBody) {
+		return true;
+	}
+	double mass = (double)b3Body_GetMass(bid);
+	if (mass > 0.0 && absImpulse > JNT_MAX_SEED_LINEAR_DV * (double)b3GetLengthUnitsPerMeter() * mass) {
+		return false;
+	}
+	b3Matrix3 invI = b3Body_GetWorldInverseRotationalInertia(bid);
+	const float m[9] = { invI.cx.x, invI.cx.y, invI.cx.z, invI.cy.x, invI.cy.y, invI.cy.z, invI.cz.x, invI.cz.y, invI.cz.z };
+	double maxInvI = 0.0;
+	for (int i = 0; i < 9; ++i) {
+		double a = fabs((double)m[i]);
+		if (!(a <= maxInvI)) maxInvI = a;
+	}
+	b3Vec3 c = b3Body_GetLocalCenter(bid);
+	double dx = (double)localAnchor.x - (double)c.x;
+	double dy = (double)localAnchor.y - (double)c.y;
+	double dz = (double)localAnchor.z - (double)c.z;
+	double arm = sqrt(dx * dx + dy * dy + dz * dz) + extraArm;
+	double dw = 3.0 * maxInvI * arm * absImpulse;
+	return isfinite(dw) && dw <= JNT_MAX_SEED_ANGULAR_DV;
+}
+
+static double jnt_world_anchor_distance(b3BodyId bA, b3Vec3 localA, b3BodyId bB, b3Vec3 localB) {
+	b3Pos pA = b3Body_GetWorldPoint(bA, localA);
+	b3Pos pB = b3Body_GetWorldPoint(bB, localB);
+	double dx = (double)pB.x - (double)pA.x;
+	double dy = (double)pB.y - (double)pA.y;
+	double dz = (double)pB.z - (double)pA.z;
+	return sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 int32_t box3d_create_parallel_joint(uint32_t packedWorldId, const box3d_parallel_joint_def* def, uint64_t* outPackedJointId) {
@@ -181,6 +234,10 @@ int32_t box3d_create_revolute_joint(uint32_t packedWorldId, const box3d_revolute
 	d.enableMotor = (def->enableMotor != 0);
 	d.maxMotorTorque = def->maxMotorTorque;
 	d.motorSpeed = def->motorSpeed;
+	d.maxSpringTorque = def->maxSpringTorque;
+	if (!jnt_is_nonneg(d.maxSpringTorque)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
 
 	b3JointId jid = b3CreateRevoluteJoint(wid, &d);
 	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
@@ -281,6 +338,116 @@ int32_t box3d_create_motion_lock_joint(uint32_t packedWorldId, const box3d_motio
 	return BOX3D_STATUS_OK;
 }
 
+int32_t box3d_create_mover_joint(uint32_t packedWorldId, const box3d_mover_joint_def* def, uint64_t* outPackedJointId) {
+	if (def == NULL || outPackedJointId == NULL) return BOX3D_STATUS_INVALID_CONFIG;
+	b3MoverJointDef d = b3DefaultMoverJointDef();
+	b3WorldId wid;
+	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
+	if (st != BOX3D_STATUS_OK) return st;
+
+	d.linearVelocity = (b3Vec3){ def->linVelX, def->linVelY, def->linVelZ };
+	d.maxForce = def->maxForce;
+	if (!b3IsValidVec3(d.linearVelocity) || !jnt_is_nonneg(d.maxForce)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+
+	b3JointId jid = b3CreateMoverJoint(wid, &d);
+	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
+	*outPackedJointId = b3StoreJointId(jid);
+	return BOX3D_STATUS_OK;
+}
+
+int32_t box3d_create_pogo_joint(uint32_t packedWorldId, const box3d_pogo_joint_def* def, uint64_t* outPackedJointId) {
+	if (def == NULL || outPackedJointId == NULL) return BOX3D_STATUS_INVALID_CONFIG;
+	b3PogoJointDef d = b3DefaultPogoJointDef();
+	b3WorldId wid;
+	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
+	if (st != BOX3D_STATUS_OK) return st;
+
+	d.normal = (b3Vec3){ def->normalX, def->normalY, def->normalZ };
+	d.hertz = def->hertz;
+	d.dampingRatio = def->dampingRatio;
+	d.restLength = def->restLength;
+	d.maxTensionForce = def->maxTensionForce;
+	d.maxCompressionForce = def->maxCompressionForce;
+	d.impulse = def->impulse;
+	d.velocity = def->velocity;
+	if (!jnt_is_unit_vec3(d.normal.x, d.normal.y, d.normal.z) ||
+	    !jnt_is_nonneg(d.hertz) || !jnt_is_nonneg(d.dampingRatio) || !jnt_is_nonneg(d.restLength) ||
+	    !jnt_is_nonneg(d.maxTensionForce) || !jnt_is_nonneg(d.maxCompressionForce) ||
+	    !b3IsValidFloat(d.impulse) || !b3IsValidFloat(d.velocity)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	double absImpulse = fabs((double)d.impulse);
+	if (!jnt_is_safe_seed_impulse(d.base.bodyIdA, d.base.localFrameA.p, 0.0, absImpulse) ||
+	    !jnt_is_safe_seed_impulse(d.base.bodyIdB, d.base.localFrameB.p, 0.0, absImpulse)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+
+	b3JointId jid = b3CreatePogoJoint(wid, &d);
+	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
+	*outPackedJointId = b3StoreJointId(jid);
+	return BOX3D_STATUS_OK;
+}
+
+int32_t box3d_create_tire_joint(uint32_t packedWorldId, const box3d_tire_joint_def* def, uint64_t* outPackedJointId) {
+	if (def == NULL || outPackedJointId == NULL) return BOX3D_STATUS_INVALID_CONFIG;
+	b3TireJointDef d = b3DefaultTireJointDef();
+	b3WorldId wid;
+	int32_t st = jnt_fill_base_def(packedWorldId, &def->base, &wid, &d.base);
+	if (st != BOX3D_STATUS_OK) return st;
+
+	d.normal = (b3Vec3){ def->normalX, def->normalY, def->normalZ };
+	d.radius = def->radius;
+	d.halfWidth = def->halfWidth;
+	d.maxSuspensionLength = def->maxSuspensionLength;
+	d.restLength = def->restLength;
+	d.suspensionHertz = def->suspensionHertz;
+	d.suspensionDampingRatio = def->suspensionDampingRatio;
+	d.bumpDampingRatio = def->bumpDampingRatio;
+	d.maxSuspensionForce = def->maxSuspensionForce;
+	d.bumpStopHertz = def->bumpStopHertz;
+	d.bumpStopDampingRatio = def->bumpStopDampingRatio;
+	d.lateralFriction = def->lateralFriction;
+	d.rollingFriction = def->rollingFriction;
+	d.rollingResistance = def->rollingResistance;
+	d.brakeForce = def->brakeForce;
+	d.tireForceHeight = def->tireForceHeight;
+	d.suspensionImpulse = def->suspensionImpulse;
+	d.stopImpulse = def->stopImpulse;
+	d.lateralImpulse = def->lateralImpulse;
+	d.rollingImpulse = def->rollingImpulse;
+	if (!jnt_is_unit_vec3(d.normal.x, d.normal.y, d.normal.z) ||
+	    !jnt_is_nonneg(d.radius) || !jnt_is_nonneg(d.halfWidth) || d.halfWidth > d.radius ||
+	    !jnt_is_nonneg(d.maxSuspensionLength) || !jnt_is_nonneg(d.restLength) ||
+	    !jnt_is_nonneg(d.suspensionHertz) || !jnt_is_nonneg(d.suspensionDampingRatio) ||
+	    !jnt_is_nonneg(d.bumpDampingRatio) || !jnt_is_nonneg(d.maxSuspensionForce) ||
+	    !jnt_is_nonneg(d.bumpStopHertz) || !jnt_is_nonneg(d.bumpStopDampingRatio) ||
+	    !jnt_is_nonneg(d.lateralFriction) || !jnt_is_nonneg(d.rollingFriction) ||
+	    !jnt_is_nonneg(d.rollingResistance) || !jnt_is_nonneg(d.brakeForce) ||
+	    !b3IsValidFloat(d.tireForceHeight) || !b3IsValidFloat(d.suspensionImpulse) ||
+	    !b3IsValidFloat(d.stopImpulse) || !b3IsValidFloat(d.lateralImpulse) || !b3IsValidFloat(d.rollingImpulse)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	double absImpulse = fabs((double)d.suspensionImpulse) + fabs((double)d.stopImpulse) +
+	                    fabs((double)d.lateralImpulse) + fabs((double)d.rollingImpulse);
+	if (absImpulse != 0.0) {
+		// The solver applies the seeds at the wheel contact, which sits within the mount-to-contact
+		// distance plus the suspension travel, wheel radius, and force height of either anchor.
+		double slack = jnt_world_anchor_distance(d.base.bodyIdA, d.base.localFrameA.p, d.base.bodyIdB, d.base.localFrameB.p) +
+		               (double)d.maxSuspensionLength + (double)d.radius + fabs((double)d.tireForceHeight);
+		if (!jnt_is_safe_seed_impulse(d.base.bodyIdA, d.base.localFrameA.p, slack, absImpulse) ||
+		    !jnt_is_safe_seed_impulse(d.base.bodyIdB, d.base.localFrameB.p, slack, absImpulse)) {
+			return BOX3D_STATUS_INVALID_CONFIG;
+		}
+	}
+
+	b3JointId jid = b3CreateTireJoint(wid, &d);
+	if (jid.index1 == 0) return BOX3D_STATUS_INVALID_ID;
+	*outPackedJointId = b3StoreJointId(jid);
+	return BOX3D_STATUS_OK;
+}
+
 // ---------------------------------------------------------------------------
 // Common Joint operations
 // ---------------------------------------------------------------------------
@@ -351,6 +518,18 @@ int32_t box3d_joint_wake_bodies(uint64_t packedJointId) {
 	return BOX3D_STATUS_OK;
 }
 
+int32_t box3d_joint_tire_set_contact(uint64_t packedJointId, float px, float py, float pz, float nx, float ny, float nz) {
+	b3JointId jid;
+	int32_t st = jnt_check(packedJointId, (int32_t)b3_tireJoint, &jid);
+	if (st != BOX3D_STATUS_OK) return st;
+	b3Vec3 p = { px, py, pz };
+	if (!b3IsValidVec3(p) || !jnt_is_unit_vec3(nx, ny, nz)) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	b3TireJoint_SetContact(jid, p, (b3Vec3){ nx, ny, nz });
+	return BOX3D_STATUS_OK;
+}
+
 // ---------------------------------------------------------------------------
 // Unified type-checked Joint property accessors
 // ---------------------------------------------------------------------------
@@ -362,6 +541,8 @@ int32_t box3d_joint_get_bool(uint64_t packedJointId, int32_t expectedType, int32
 
 	switch (op) {
 	case BOX3D_JOP_BOOL_COLLIDE_CONNECTED:      *out = b3Joint_GetCollideConnected(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_IS_AWAKE:               *out = b3Joint_IsAwake(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_BOOL_TIRE_SATURATED:         *out = b3TireJoint_IsSaturated(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_DIST_SPRING:            *out = b3DistanceJoint_IsSpringEnabled(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_DIST_LIMIT:             *out = b3DistanceJoint_IsLimitEnabled(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_BOOL_DIST_MOTOR:             *out = b3DistanceJoint_IsMotorEnabled(jid); return BOX3D_STATUS_OK;
@@ -476,6 +657,25 @@ int32_t box3d_joint_get_f32(uint64_t packedJointId, int32_t expectedType, int32_
 	case BOX3D_JOP_F32_REV_MOTOR_SPEED:         *out = b3RevoluteJoint_GetMotorSpeed(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_REV_MOTOR_TORQUE:        *out = b3RevoluteJoint_GetMotorTorque(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_REV_MAX_MOTOR_TORQUE:    *out = b3RevoluteJoint_GetMaxMotorTorque(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_REV_MAX_SPRING_TORQUE:   *out = b3RevoluteJoint_GetMaxSpringTorque(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_MOVER_MAX_VEL_FORCE:     *out = b3MoverJoint_GetMaxVelocityForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_REST_LENGTH:        *out = b3PogoJoint_GetRestLength(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_HERTZ:              *out = b3PogoJoint_GetSpringHertz(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_DAMPING:            *out = b3PogoJoint_GetSpringDampingRatio(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_MAX_TENSION:        *out = b3PogoJoint_GetMaxTensionForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_MAX_COMPRESSION:    *out = b3PogoJoint_GetMaxCompressionForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_CURRENT_LENGTH:     *out = b3PogoJoint_GetCurrentLength(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_CURRENT_SPEED:      *out = b3PogoJoint_GetCurrentSpeed(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_POGO_IMPULSE:            *out = b3PogoJoint_GetImpulse(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_BRAKE_FORCE:        *out = b3TireJoint_GetBrakeForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_SUSP_LENGTH:        *out = b3TireJoint_GetSuspensionLength(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_NORMAL_FORCE:       *out = b3TireJoint_GetNormalForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_LATERAL_FORCE:      *out = b3TireJoint_GetLateralForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_ROLLING_FORCE:      *out = b3TireJoint_GetRollingForce(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_SUSP_IMPULSE:       *out = b3TireJoint_GetSuspensionImpulse(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_STOP_IMPULSE:       *out = b3TireJoint_GetStopImpulse(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_LATERAL_IMPULSE:    *out = b3TireJoint_GetLateralImpulse(jid); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_F32_TIRE_ROLLING_IMPULSE:    *out = b3TireJoint_GetRollingImpulse(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_CONE_LIMIT:          *out = b3SphericalJoint_GetConeLimit(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_CONE_ANGLE:          *out = b3SphericalJoint_GetConeAngle(jid); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_LOWER_TWIST:         *out = b3SphericalJoint_GetLowerTwistLimit(jid); return BOX3D_STATUS_OK;
@@ -542,6 +742,29 @@ int32_t box3d_joint_set_f32(uint64_t packedJointId, int32_t expectedType, int32_
 	case BOX3D_JOP_F32_REV_TARGET_ANGLE:        b3RevoluteJoint_SetTargetAngle(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_REV_MOTOR_SPEED:         b3RevoluteJoint_SetMotorSpeed(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_REV_MAX_MOTOR_TORQUE:    b3RevoluteJoint_SetMaxMotorTorque(jid, val); return BOX3D_STATUS_OK;
+	// The ops below all require a finite, non-negative value upstream (B3_CHECK_INPUT).
+	case BOX3D_JOP_F32_REV_MAX_SPRING_TORQUE:
+	case BOX3D_JOP_F32_MOVER_MAX_VEL_FORCE:
+	case BOX3D_JOP_F32_POGO_REST_LENGTH:
+	case BOX3D_JOP_F32_POGO_HERTZ:
+	case BOX3D_JOP_F32_POGO_DAMPING:
+	case BOX3D_JOP_F32_POGO_MAX_TENSION:
+	case BOX3D_JOP_F32_POGO_MAX_COMPRESSION:
+	case BOX3D_JOP_F32_TIRE_BRAKE_FORCE:
+		if (!jnt_is_nonneg(val)) {
+			return BOX3D_STATUS_INVALID_CONFIG;
+		}
+		switch (op) {
+		case BOX3D_JOP_F32_REV_MAX_SPRING_TORQUE: b3RevoluteJoint_SetMaxSpringTorque(jid, val); break;
+		case BOX3D_JOP_F32_MOVER_MAX_VEL_FORCE:   b3MoverJoint_SetMaxVelocityForce(jid, val); break;
+		case BOX3D_JOP_F32_POGO_REST_LENGTH:      b3PogoJoint_SetRestLength(jid, val); break;
+		case BOX3D_JOP_F32_POGO_HERTZ:            b3PogoJoint_SetSpringHertz(jid, val); break;
+		case BOX3D_JOP_F32_POGO_DAMPING:          b3PogoJoint_SetSpringDampingRatio(jid, val); break;
+		case BOX3D_JOP_F32_POGO_MAX_TENSION:      b3PogoJoint_SetMaxTensionForce(jid, val); break;
+		case BOX3D_JOP_F32_POGO_MAX_COMPRESSION:  b3PogoJoint_SetMaxCompressionForce(jid, val); break;
+		default:                                  b3TireJoint_SetBrakeForce(jid, val); break;
+		}
+		return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_CONE_LIMIT:          b3SphericalJoint_SetConeLimit(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_HERTZ:               b3SphericalJoint_SetSpringHertz(jid, val); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_F32_SPH_DAMPING:             b3SphericalJoint_SetSpringDampingRatio(jid, val); return BOX3D_STATUS_OK;
@@ -627,6 +850,9 @@ int32_t box3d_joint_get_vec3(uint64_t packedJointId, int32_t expectedType, int32
 	case BOX3D_JOP_VEC3_MOTOR_ANG_VEL: v = b3MotorJoint_GetAngularVelocity(jid); break;
 	case BOX3D_JOP_VEC3_SPH_MOTOR_VEL: v = b3SphericalJoint_GetMotorVelocity(jid); break;
 	case BOX3D_JOP_VEC3_SPH_MOTOR_TORQUE: v = b3SphericalJoint_GetMotorTorque(jid); break;
+	case BOX3D_JOP_VEC3_MOVER_LIN_VEL: v = b3MoverJoint_GetLinearVelocity(jid); break;
+	case BOX3D_JOP_VEC3_POGO_NORMAL: v = b3PogoJoint_GetNormal(jid); break;
+	case BOX3D_JOP_VEC3_TIRE_NORMAL: v = b3TireJoint_GetNormal(jid); break;
 	default: return BOX3D_STATUS_INVALID_CONFIG;
 	}
 	out->x = v.x; out->y = v.y; out->z = v.z;
@@ -643,6 +869,14 @@ int32_t box3d_joint_set_vec3(uint64_t packedJointId, int32_t expectedType, int32
 	case BOX3D_JOP_VEC3_MOTOR_LIN_VEL: b3MotorJoint_SetLinearVelocity(jid, v); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_VEC3_MOTOR_ANG_VEL: b3MotorJoint_SetAngularVelocity(jid, v); return BOX3D_STATUS_OK;
 	case BOX3D_JOP_VEC3_SPH_MOTOR_VEL: b3SphericalJoint_SetMotorVelocity(jid, v); return BOX3D_STATUS_OK;
+	case BOX3D_JOP_VEC3_MOVER_LIN_VEL:
+		if (!b3IsValidVec3(v)) return BOX3D_STATUS_INVALID_CONFIG;
+		b3MoverJoint_SetLinearVelocity(jid, v);
+		return BOX3D_STATUS_OK;
+	case BOX3D_JOP_VEC3_POGO_NORMAL:
+		if (!jnt_is_unit_vec3(x, y, z)) return BOX3D_STATUS_INVALID_CONFIG;
+		b3PogoJoint_SetNormal(jid, v);
+		return BOX3D_STATUS_OK;
 	default: return BOX3D_STATUS_INVALID_CONFIG;
 	}
 }

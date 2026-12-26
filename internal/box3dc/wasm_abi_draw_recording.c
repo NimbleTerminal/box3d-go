@@ -114,6 +114,11 @@ int32_t box3d_wasm_rec_player_step_frame(int32_t slot) {
 	return stepped ? 1 : 0;
 }
 
+BOX3D_WASM_EXPORT("box3d_wasm_rec_player_sub_step_frame")
+int32_t box3d_wasm_rec_player_sub_step_frame(int32_t slot) {
+	return box3d_rec_player_sub_step_frame(slot) ? 1 : 0;
+}
+
 BOX3D_WASM_EXPORT("box3d_wasm_rec_player_restart")
 int32_t box3d_wasm_rec_player_restart(int32_t slot) {
 	return box3d_rec_player_restart(slot) ? 1 : 0;
@@ -142,6 +147,11 @@ int32_t box3d_wasm_rec_player_get_frame_count(int32_t slot) {
 BOX3D_WASM_EXPORT("box3d_wasm_rec_player_is_at_end")
 int32_t box3d_wasm_rec_player_is_at_end(int32_t slot) {
 	return box3d_rec_player_is_at_end(slot) ? 1 : 0;
+}
+
+BOX3D_WASM_EXPORT("box3d_wasm_rec_player_is_at_pre_step")
+int32_t box3d_wasm_rec_player_is_at_pre_step(int32_t slot) {
+	return box3d_rec_player_is_at_pre_step(slot) ? 1 : 0;
 }
 
 BOX3D_WASM_EXPORT("box3d_wasm_rec_player_has_diverged")

@@ -322,6 +322,94 @@ bool box3d_hull_build_rock_at(int32_t slot, float radius) {
 	return true;
 }
 
+bool box3d_hull_build_complex_at(int32_t slot, float radius) {
+	if (!(radius > 0.0f)) return false;
+	b3HullData* hull = b3CreateComplexHull(radius);
+	if (hull == NULL || !box3d_validate_built_hull_data(hull)) {
+		if (hull != NULL) b3DestroyHull(hull);
+		return false;
+	}
+	if (!box3d_put_hull_slot(slot, hull)) {
+		b3DestroyHull(hull);
+		return false;
+	}
+	return true;
+}
+
+// Resolves a hull blob from an asset slot, a live hull shape, or a compound hull child.
+static const b3HullData* cg_hull_source(int32_t kind, uint64_t id, int32_t index, int32_t* outStatus) {
+	*outStatus = BOX3D_STATUS_INVALID_ID;
+	switch (kind) {
+		case BOX3D_GEOM_SOURCE_ASSET: {
+			if (id > (uint64_t)INT32_MAX) return NULL;
+			return box3d_get_hull_slot((int32_t)id);
+		}
+		case BOX3D_GEOM_SOURCE_SHAPE: {
+			b3ShapeId sid = b3LoadShapeId(id);
+			if (!b3Shape_IsValid(sid)) return NULL;
+			if (b3Shape_GetType(sid) != b3_hullShape) {
+				*outStatus = BOX3D_STATUS_TYPE_MISMATCH;
+				return NULL;
+			}
+			const b3HullData* h = b3Shape_GetHull(sid);
+			if (h == NULL) *outStatus = BOX3D_STATUS_INVALID_GEOMETRY;
+			return h;
+		}
+		case BOX3D_GEOM_SOURCE_COMPOUND: {
+			if (id > (uint64_t)INT32_MAX) return NULL;
+			const b3CompoundData* c = box3d_get_compound_slot((int32_t)id);
+			if (c == NULL) return NULL;
+			if (index < 0 || index >= c->hullCount) {
+				*outStatus = BOX3D_STATUS_INVALID_CONFIG;
+				return NULL;
+			}
+			b3CompoundHull ch = b3GetCompoundHull(c, (int)index);
+			if (ch.hull == NULL) *outStatus = BOX3D_STATUS_INVALID_GEOMETRY;
+			return ch.hull;
+		}
+		default:
+			*outStatus = BOX3D_STATUS_INVALID_CONFIG;
+			return NULL;
+	}
+}
+
+int32_t box3d_hull_source_read_edge_cosines(int32_t kind, uint64_t id, int32_t index, float* out, int32_t capacity) {
+	int32_t st = BOX3D_STATUS_OK;
+	const b3HullData* h = cg_hull_source(kind, id, index, &st);
+	if (h == NULL) return -st;
+	int32_t count = (int32_t)(h->edgeCount / 2);
+	const float* cosines = b3GetHullEdgeCosines(h);
+	// A compound loaded from bytes embeds hull blobs whose offsets are not validated by Box3D,
+	// so keep the read inside the blob.
+	if (cosines == NULL || count <= 0 || h->edgeCosineOffset < (int32_t)sizeof(b3HullData) ||
+	    (int64_t)h->edgeCosineOffset + (int64_t)count * (int64_t)sizeof(float) > (int64_t)h->byteCount) {
+		return 0;
+	}
+	if (out != NULL && capacity >= count) {
+		memcpy(out, cosines, (size_t)count * sizeof(float));
+	}
+	return count;
+}
+
+int32_t box3d_hull2d(box3d_point2d* pts, int32_t count, box3d_point2d* outHull, int32_t hullCapacity, int32_t flags) {
+	_Static_assert(sizeof(b3Point2D) == sizeof(box3d_point2d), "b3Point2D size mismatch");
+	_Static_assert(offsetof(b3Point2D, separation) == offsetof(box3d_point2d, separation), "b3Point2D.separation offset");
+	_Static_assert(offsetof(b3Point2D, originalIndex) == offsetof(box3d_point2d, originalIndex), "b3Point2D.originalIndex offset");
+	// b3Hull2D's monotone chain needs room for 2 * count points in the output.
+	if (pts == NULL || outHull == NULL || count <= 0 || count > (1 << 24) || hullCapacity < 2 * count) {
+		return -1;
+	}
+	int known = b3_hull2DKeepCollinear | b3_hull2DExactMerge | b3_hull2DIndexOrder;
+	if ((flags & ~known) != 0) return -1;
+	return (int32_t)b3Hull2D((b3Point2D*)pts, (int)count, (b3Point2D*)outHull, (int)flags);
+}
+
+int32_t box3d_simplify_hull2d(box3d_point2d* hull, int32_t count, int32_t target) {
+	// b3SimplifyHull2D asserts target >= 3.
+	if (hull == NULL || count <= 0 || target < 3) return -1;
+	return (int32_t)b3SimplifyHull2D((b3Point2D*)hull, (int)count, (int)target);
+}
+
 // ---------------------------------------------------------------------------
 // Raw Mesh geometry helpers, QueryAABB, & procedural builders
 // ---------------------------------------------------------------------------
@@ -420,6 +508,76 @@ int32_t box3d_shape_read_mesh_arrays(
 	return BOX3D_STATUS_OK;
 }
 
+// Resolves a mesh blob from an asset slot, a live mesh shape, or a compound mesh child.
+static const b3MeshData* cg_mesh_source(int32_t kind, uint64_t id, int32_t index, int32_t* outStatus) {
+	*outStatus = BOX3D_STATUS_INVALID_ID;
+	switch (kind) {
+		case BOX3D_GEOM_SOURCE_ASSET: {
+			if (id > (uint64_t)INT32_MAX) return NULL;
+			return box3d_get_mesh_slot((int32_t)id);
+		}
+		case BOX3D_GEOM_SOURCE_SHAPE: {
+			b3ShapeId sid = b3LoadShapeId(id);
+			if (!b3Shape_IsValid(sid)) return NULL;
+			if (b3Shape_GetType(sid) != b3_meshShape) {
+				*outStatus = BOX3D_STATUS_TYPE_MISMATCH;
+				return NULL;
+			}
+			b3Mesh m = b3Shape_GetMesh(sid);
+			if (m.data == NULL) *outStatus = BOX3D_STATUS_INVALID_GEOMETRY;
+			return m.data;
+		}
+		case BOX3D_GEOM_SOURCE_COMPOUND: {
+			if (id > (uint64_t)INT32_MAX) return NULL;
+			const b3CompoundData* c = box3d_get_compound_slot((int32_t)id);
+			if (c == NULL) return NULL;
+			if (index < 0 || index >= c->meshCount) {
+				*outStatus = BOX3D_STATUS_INVALID_CONFIG;
+				return NULL;
+			}
+			b3CompoundMesh cm = b3GetCompoundMesh(c, (int)index);
+			if (cm.meshData == NULL) *outStatus = BOX3D_STATUS_INVALID_GEOMETRY;
+			return cm.meshData;
+		}
+		default:
+			*outStatus = BOX3D_STATUS_INVALID_CONFIG;
+			return NULL;
+	}
+}
+
+// Checks that [offset, offset + count) bytes lie inside the mesh blob after its header.
+static bool cg_mesh_span_ok(const b3MeshData* m, int32_t offset, int64_t count) {
+	return offset >= (int32_t)sizeof(b3MeshData) && count > 0 && (int64_t)offset + count <= (int64_t)m->byteCount;
+}
+
+int32_t box3d_mesh_source_read_adjacency(
+	int32_t kind, uint64_t id, int32_t index,
+	int8_t* outEdgeAngles, int32_t angleCapacity,
+	uint8_t* outVertexFlags, int32_t flagCapacity
+) {
+	int32_t st = BOX3D_STATUS_OK;
+	const b3MeshData* m = cg_mesh_source(kind, id, index, &st);
+	if (m == NULL) return -st;
+	int32_t mask = 0;
+	int64_t angleCount = 3 * (int64_t)m->triangleCount;
+	const int8_t* angles = b3GetMeshEdgeAngles(m);
+	if (angles != NULL && cg_mesh_span_ok(m, m->edgeAngleOffset, angleCount)) {
+		mask |= 1;
+		if (outEdgeAngles != NULL && (int64_t)angleCapacity >= angleCount) {
+			memcpy(outEdgeAngles, angles, (size_t)angleCount);
+		}
+	}
+	int64_t flagCount = (int64_t)m->vertexCount;
+	const uint8_t* vflags = b3GetMeshVertexFlags(m);
+	if (vflags != NULL && cg_mesh_span_ok(m, m->vertexFlagOffset, flagCount)) {
+		mask |= 2;
+		if (outVertexFlags != NULL && (int64_t)flagCapacity >= flagCount) {
+			memcpy(outVertexFlags, vflags, (size_t)flagCount);
+		}
+	}
+	return mask;
+}
+
 static bool cg_mesh_query_cb(b3Vec3 a, b3Vec3 b, b3Vec3 c, int triangleIndex, void* context) {
 	int32_t callSlot = (int32_t)(intptr_t)context;
 	uint8_t buf[40];
@@ -461,6 +619,7 @@ bool box3d_mesh_build_with_degenerates_at(
 	bool weldVertices,
 	bool useMedianSplit,
 	bool identifyEdges,
+	bool clockWiseWinding,
 	int32_t* outDegenerates,
 	int32_t degenerateCap,
 	int32_t* outDegenerateCount
@@ -475,6 +634,7 @@ bool box3d_mesh_build_with_degenerates_at(
 	def.weldVertices = weldVertices;
 	def.useMedianSplit = useMedianSplit;
 	def.identifyEdges = identifyEdges;
+	def.clockWiseWinding = clockWiseWinding;
 
 	// Note: b3CreateMesh writes degenerateTriangleIndices[degenerateCount - 1] when degenerateCount < degenerateCapacity,
 	// so pass degenerateCap (exact int buffer size) safely.
@@ -613,10 +773,9 @@ bool box3d_height_field_build_wave_at(int32_t slot, int32_t rowCount, int32_t co
 // Compound asset builders, serialization, accessors, QueryAABB, & CreateBakedCompoundShape
 // ---------------------------------------------------------------------------
 
-// Upstream Box3D no longer limits the material count of a compound mesh child, but the
-// flat bridge ABI (box3d_compound_mesh_def.materials[4], box3d_compound_get_mesh_info's
-// outMatIndices4) still carries at most four material slots per mesh child.
-#define CG_MAX_COMPOUND_MESH_MATERIALS 4
+// A mesh stores one uint8_t material index per triangle (b3CreateMesh sets materialCount to
+// the largest index + 1), so a mesh, and with it a compound mesh child, has 1..256 materials.
+#define CG_MAX_MESH_MATERIALS 256
 
 // Compound material indices are stored as uint16_t (compound.c asserts materialCount <= UINT16_MAX).
 #define CG_MAX_COMPOUND_MATERIALS 65535
@@ -652,9 +811,13 @@ int32_t box3d_compound_build_at(
 	const box3d_compound_capsule_def* capsules, int32_t capsuleCount,
 	const box3d_compound_hull_def* hulls, int32_t hullCount,
 	const box3d_compound_mesh_def* meshes, int32_t meshCount,
+	const box3d_surface_material* meshMaterials, int32_t meshMaterialCount,
 	const box3d_compound_sphere_def* spheres, int32_t sphereCount
 ) {
-	if (capsuleCount < 0 || hullCount < 0 || meshCount < 0 || sphereCount < 0) {
+	if (capsuleCount < 0 || hullCount < 0 || meshCount < 0 || sphereCount < 0 || meshMaterialCount < 0) {
+		return BOX3D_STATUS_INVALID_CONFIG;
+	}
+	if (meshMaterialCount > 0 && meshMaterials == NULL) {
 		return BOX3D_STATUS_INVALID_CONFIG;
 	}
 	int64_t total = (int64_t)capsuleCount + (int64_t)hullCount + (int64_t)meshCount + (int64_t)sphereCount;
@@ -664,10 +827,16 @@ int32_t box3d_compound_build_at(
 	// b3CreateCompound stores material indices as uint16_t; bound the worst case (no sharing)
 	// so the deduplicated material table can never overflow it.
 	int64_t materialSlots = total - (int64_t)meshCount;
+	int64_t meshMaterialSlots = 0;
 	for (int32_t i = 0; i < meshCount; ++i) {
 		int32_t n = meshes[i].materialCount;
-		materialSlots += (n > 1) ? (int64_t)n : 1;
+		int32_t start = meshes[i].materialStart;
+		if (n < 0 || n > CG_MAX_MESH_MATERIALS || start < 0 || (int64_t)start + (int64_t)n > (int64_t)meshMaterialCount) {
+			return BOX3D_STATUS_INVALID_CONFIG;
+		}
+		meshMaterialSlots += (n > 1) ? (int64_t)n : 1;
 	}
+	materialSlots += meshMaterialSlots;
 	if (materialSlots > CG_MAX_COMPOUND_MATERIALS) {
 		return BOX3D_STATUS_INVALID_CONFIG;
 	}
@@ -715,7 +884,7 @@ int32_t box3d_compound_build_at(
 
 	if (meshCount > 0) {
 		cMeshes = (b3CompoundMeshDef*)malloc((size_t)meshCount * sizeof(b3CompoundMeshDef));
-		cMeshMats = (b3SurfaceMaterial*)malloc((size_t)meshCount * CG_MAX_COMPOUND_MESH_MATERIALS * sizeof(b3SurfaceMaterial));
+		cMeshMats = (b3SurfaceMaterial*)malloc((size_t)meshMaterialSlots * sizeof(b3SurfaceMaterial));
 		if (cMeshes == NULL || cMeshMats == NULL) {
 			free(cCaps);
 			free(cHulls);
@@ -724,6 +893,8 @@ int32_t box3d_compound_build_at(
 			return BOX3D_STATUS_INVALID_GEOMETRY;
 		}
 		double localLimit = 1.0e5 * (double)b3GetLengthUnitsPerMeter();
+		// Each mesh child owns a contiguous run of cMeshMats starting at matCursor.
+		int64_t matCursor = 0;
 		for (int32_t i = 0; i < meshCount; ++i) {
 			const b3MeshData* md = box3d_get_mesh_slot(meshes[i].meshSlot);
 			if (md == NULL) {
@@ -734,9 +905,10 @@ int32_t box3d_compound_build_at(
 				return BOX3D_STATUS_INVALID_ID;
 			}
 			// Guard b3CreateCompound's materialCount assertions (meshDef->materialCount > 0 and
-			// meshData->materialCount == meshDef->materialCount) and the bridge's 4-slot ABI.
+			// meshData->materialCount == meshDef->materialCount).
 			int32_t reqCount = meshes[i].materialCount;
-			if (md->materialCount <= 0 || md->materialCount > CG_MAX_COMPOUND_MESH_MATERIALS) {
+			b3SurfaceMaterial* dstMats = &cMeshMats[matCursor];
+			if (md->materialCount <= 0 || md->materialCount > CG_MAX_MESH_MATERIALS) {
 				free(cCaps);
 				free(cHulls);
 				free(cMeshes);
@@ -744,7 +916,7 @@ int32_t box3d_compound_build_at(
 				return BOX3D_STATUS_INVALID_CONFIG;
 			}
 			if (reqCount == 0 && md->materialCount == 1) {
-				cMeshMats[i * CG_MAX_COMPOUND_MESH_MATERIALS + 0] = b3DefaultSurfaceMaterial();
+				dstMats[0] = b3DefaultSurfaceMaterial();
 				reqCount = 1;
 			} else if (reqCount != md->materialCount) {
 				free(cCaps);
@@ -754,9 +926,10 @@ int32_t box3d_compound_build_at(
 				return BOX3D_STATUS_INVALID_CONFIG;
 			} else {
 				for (int32_t j = 0; j < reqCount; ++j) {
-					cMeshMats[i * CG_MAX_COMPOUND_MESH_MATERIALS + j] = cg_to_c_mat(&meshes[i].materials[j]);
+					dstMats[j] = cg_to_c_mat(&meshMaterials[meshes[i].materialStart + j]);
 				}
 			}
+			matCursor += reqCount;
 
 			b3Transform xf = {
 				.p = { meshes[i].transform.px, meshes[i].transform.py, meshes[i].transform.pz },
@@ -777,7 +950,7 @@ int32_t box3d_compound_build_at(
 			cMeshes[i].meshData = md;
 			cMeshes[i].transform = xf;
 			cMeshes[i].scale = sc;
-			cMeshes[i].materials = &cMeshMats[i * CG_MAX_COMPOUND_MESH_MATERIALS];
+			cMeshes[i].materials = dstMats;
 			cMeshes[i].materialCount = reqCount;
 		}
 	}
@@ -839,6 +1012,15 @@ bool box3d_compound_get_stats(int32_t slot, box3d_compound_stats* out) {
 	out->sharedMeshCount = (int32_t)c->sharedMeshCount;
 	out->materialCount = (int32_t)c->materialCount;
 	out->byteCount = (int32_t)c->byteCount;
+	return true;
+}
+
+bool box3d_compound_get_bounds(int32_t slot, box3d_aabb* outBounds, int32_t* outTreeHeight) {
+	const b3CompoundData* c = box3d_get_compound_slot(slot);
+	if (c == NULL || outBounds == NULL || outTreeHeight == NULL) return false;
+	_Static_assert(sizeof(b3AABB) == sizeof(box3d_aabb), "b3AABB size mismatch");
+	memcpy(outBounds, &c->bounds, sizeof(box3d_aabb));
+	*outTreeHeight = (int32_t)c->treeHeight;
 	return true;
 }
 
@@ -1029,7 +1211,7 @@ bool box3d_compound_load_bytes_at(int32_t slot, const uint8_t* bytes, int32_t by
 			return false;
 		}
 		// Per-mesh material remap table (uint16_t indices into the shared material table).
-		if (inst.materialCount == 0 || inst.materialCount > CG_MAX_COMPOUND_MESH_MATERIALS ||
+		if (inst.materialCount == 0 || inst.materialCount > CG_MAX_MESH_MATERIALS ||
 		    (int32_t)inst.materialCount != mh.materialCount) {
 			return false;
 		}
@@ -1133,7 +1315,7 @@ bool box3d_compound_read_hull_arrays(
 	return true;
 }
 
-bool box3d_compound_get_mesh_info(int32_t slot, int32_t index, box3d_local_transform* outXf, box3d_vec3* outScale, int32_t outMatIndices4[4], box3d_mesh_header* outHeader) {
+bool box3d_compound_get_mesh_info(int32_t slot, int32_t index, box3d_local_transform* outXf, box3d_vec3* outScale, int32_t* outMaterialCount, box3d_mesh_header* outHeader) {
 	const b3CompoundData* c = box3d_get_compound_slot(slot);
 	if (c == NULL || index < 0 || index >= c->meshCount) return false;
 	b3CompoundMesh cm = b3GetCompoundMesh(c, (int)index);
@@ -1143,12 +1325,23 @@ bool box3d_compound_get_mesh_info(int32_t slot, int32_t index, box3d_local_trans
 		.qx = cm.transform.q.v.x, .qy = cm.transform.q.v.y, .qz = cm.transform.q.v.z, .qw = cm.transform.q.s,
 	};
 	*outScale = (box3d_vec3){ cm.scale.x, cm.scale.y, cm.scale.z };
-	// Unused slots report 0, matching the zero-initialized remap table of Box3D v0.1.0.
-	for (int i = 0; i < CG_MAX_COMPOUND_MESH_MATERIALS; ++i) {
-		outMatIndices4[i] = (cm.materialIndices != NULL && i < cm.materialCount) ? (int32_t)cm.materialIndices[i] : 0;
-	}
+	*outMaterialCount = (cm.materialIndices != NULL && cm.materialCount > 0) ? (int32_t)cm.materialCount : 0;
 	fill_mesh_header(cm.meshData, outHeader);
 	return true;
+}
+
+int32_t box3d_compound_read_mesh_material_indices(int32_t slot, int32_t index, int32_t* out, int32_t capacity) {
+	const b3CompoundData* c = box3d_get_compound_slot(slot);
+	if (c == NULL || index < 0 || index >= c->meshCount) return -1;
+	b3CompoundMesh cm = b3GetCompoundMesh(c, (int)index);
+	if (cm.meshData == NULL || cm.materialIndices == NULL || cm.materialCount <= 0) return 0;
+	int32_t count = (int32_t)cm.materialCount;
+	if (out != NULL && capacity >= count) {
+		for (int32_t i = 0; i < count; ++i) {
+			out[i] = (int32_t)cm.materialIndices[i];
+		}
+	}
+	return count;
 }
 
 bool box3d_compound_read_mesh_arrays(
@@ -1205,5 +1398,15 @@ int32_t box3d_create_compound_shape(
 	b3ShapeId sid = b3CreateBakedCompoundShape(bid, &sdef, comp);
 	if (sid.index1 == 0) return BOX3D_STATUS_INVALID_GEOMETRY;
 	*outPackedShapeId = b3StoreShapeId(sid);
+	return BOX3D_STATUS_OK;
+}
+
+int32_t box3d_shape_check_compound_slot(uint64_t packedShapeId, int32_t compoundSlot) {
+	b3ShapeId sid = b3LoadShapeId(packedShapeId);
+	if (!b3Shape_IsValid(sid)) return BOX3D_STATUS_INVALID_ID;
+	// b3Shape_GetCompound asserts the shape type.
+	if (b3Shape_GetType(sid) != b3_compoundShape) return BOX3D_STATUS_TYPE_MISMATCH;
+	const b3CompoundData* comp = b3Shape_GetCompound(sid);
+	if (comp == NULL || comp != box3d_get_compound_slot(compoundSlot)) return BOX3D_STATUS_INVALID_GEOMETRY;
 	return BOX3D_STATUS_OK;
 }

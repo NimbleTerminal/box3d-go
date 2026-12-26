@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	box3d "nimbleterminal.dev/box3d-go"
@@ -171,7 +172,7 @@ func TestProceduralGeometryAndCompoundShapes(t *testing.T) {
 		t.Fatalf("Compound.Mesh(0): %v", err)
 	}
 	loadedMesh, err := comp2.Mesh(0)
-	if err != nil || loadedMesh.MaterialIndices != srcMesh.MaterialIndices {
+	if err != nil || !slices.Equal(loadedMesh.MaterialIndices, srcMesh.MaterialIndices) {
 		t.Fatalf("reloaded Compound.Mesh(0).MaterialIndices = %v, %v, want %v", loadedMesh.MaterialIndices, err, srcMesh.MaterialIndices)
 	}
 	mats, err := comp2.Materials()

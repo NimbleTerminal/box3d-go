@@ -15,20 +15,47 @@ This is a breaking change. Recordings, dynamic-tree snapshots, and compound byte
   `ContactManifoldCountBuckets` → `MaxManifolds`, and `Collide{Sphere,Capsule,Hull}AndTriangle` →
   `CollideTriangleAnd{Sphere,Capsule,Hull}` with the triangle first.
 - **Removed:** `SetStallThreshold`, `GetStallThreshold`, `World.RebuildStaticTree`, `World.Dump`,
-  `World.DumpAwake`, `World.DumpShapeBounds`, `MaxBodyNameLength`, `DebugDraw.DrawFrictionForces`, and
-  `LocalManifold.I1` / `I2` / `I3` / `SquaredDistance` / `TriangleFlags`.
+  `World.DumpAwake`, `World.DumpShapeBounds`, `MaxBodyNameLength`, `MaxCompoundMeshMaterials`,
+  `DebugDraw.DrawFrictionForces`, and `LocalManifold.I1` / `I2` / `I3` / `SquaredDistance` /
+  `TriangleFlags`.
 - **Changed signatures:** `Shape.ApplyWind` no longer takes `maxSpeed`, `DebugDraw.DrawShape` no longer
-  returns a `bool`, `DebugDraw.DrawAnchorA` is a `bool`, and `CollideTriangleAndHull` takes
-  `enableSpeculative` instead of triangle flags.
-- **Added:** `Counters.EnqueueCount`, `DebugDraw.DrawSleep`, `LocalManifoldPoint.TriangleFeature` /
-  `MeshFlags`, `MeshContactFlags`, and `JointType` values `MoverJoint`, `PogoJoint`, `MotionLockJoint`,
-  and `TireJoint`.
+  returns a `bool`, `DebugDraw.DrawAnchorA` is a `bool`, `CollideTriangleAndHull` takes
+  `enableSpeculative` instead of triangle flags, and `CompoundMesh.MaterialIndices` /
+  `CompoundChild.MaterialIndices` are `[]int` (a mesh child may now use up to 256 materials, was 4).
+- **Added with the port:** `Counters.EnqueueCount`, `DebugDraw.DrawSleep`,
+  `LocalManifoldPoint.TriangleFeature` / `MeshFlags`, `ManifoldPoint.TriangleFeature` / `MeshFlags`,
+  `MeshContactFlags`, and `JointType` values `MoverJoint`, `PogoJoint`, `MotionLockJoint`, and
+  `TireJoint`.
+
+New bindings for what Box3D added since `v0.1.0`:
+
+- **Joints:** mover, pogo, and tire joints (`World.CreateMoverJoint`, `CreatePogoJoint`,
+  `CreateTireJoint` with their defs and `Joint.Mover*`, `Pogo*`, `Tire*` accessors),
+  `RevoluteJointDef.MaxSpringTorque` with `Joint.RevoluteMaxSpringTorque` /
+  `RevoluteSetMaxSpringTorque`, and `Joint.IsAwake`.
+- **World:** `WorldDef.RestitutionIterations`, `EnableRestitutionPropagation`, and
+  `IsotropicInertiaTolerance` with matching `World` getters and setters, `World.EnableSSE2Fallback`,
+  `GetMaxManifoldPoints`, and `IsAVX2Available`.
+- **Stepping without blocking:** `World.BeginStep` / `World.ContinueStep` hand out `StepBatch`es of
+  `StepTask`s for the caller to run, as an alternative to `World.Step`.
+- **Bodies:** `BodyDef.SafetyFactor`, `Body.SafetyFactor` / `SetSafetyFactor`, `Body.AllowFastRotation` /
+  `IsFastRotationAllowed`, and `Body.MinExtent` / `MaxExtent` / `MaxExtentOrigin`.
+- **Shapes:** `Shape.ApplyBuoyancy` for sphere, capsule, and hull shapes, `ShapeDef.Name` with
+  `Shape.Name` / `SetName`, `ShapeDef.EnableSpeculativeContact`, and `Shape.Compound`.
+- **Events:** `ContactHitEvent` carries both bodies' linear and angular velocity from before the hit.
+- **Queries:** static-only `World.CastRayStatic`, `CastShapeStatic`, `OverlapAABBStatic`, and
+  `OverlapShapeStatic` (with `Append…Static` forms), which may run while the world is stepping;
+  `Body.TimeOfImpactMover`; `CollideMeshAndHull` / `CollideMeshAndSphere`; and
+  `PlaneResult.TriangleIndex` / `ChildIndex` / `MaterialIndex`.
+- **Geometry:** `NewComplexHull`, `Hull.EdgeCosines`, `Hull2D` / `SimplifyHull2D`, `Mesh.EdgeAngles` /
+  `VertexFlags`, `MeshDef.ClockWiseWinding`, and `Compound.Bounds` / `TreeHeight`.
+- **Replay:** `RecPlayer.SubStepFrame` and `RecPlayer.IsAtPreStep`.
 - **Limits:** `MaxHullVertices` is 128 (was 254) and `MaxShapeCastPoints` is 128 (was 64).
 - **Behaviour:** a wheel joint without steering now gets half the spin-motor torque it got under
   `v0.1.0`, which applied it twice; `DefaultDebugDraw().ForceScale` is `0.001` (was `1.0`);
-  `CreatePrismaticJoint` and `CreateWeldJoint` accept a static `BodyB`.
-- **Not bound yet:** mover, pogo, and tire joints, shape buoyancy, static-only queries, and pull-model
-  stepping.
+  `CreatePrismaticJoint` and `CreateWeldJoint` accept a static `BodyB`; `Body.CastRay`, `CastShape`,
+  `OverlapShape`, and `AppendCollideMover` return `ErrWorldLocked` during a step; and a
+  `RevoluteJointDef` not built from `DefaultRevoluteJointDef` has a zero spring torque cap.
 
 ## v0.1.0 — 2026-12-13
 
