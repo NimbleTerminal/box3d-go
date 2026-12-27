@@ -53,6 +53,9 @@ Run `cmd/box3d-wasm-assets` against your web output directory (pass `--double` f
 go run nimbleterminal.dev/box3d-go/cmd/box3d-wasm-assets@latest dist/web/
 ```
 
+The assets must come from the same `box3d-go` version your module requires. On a pre-release, replace `@latest` with
+that version (for example `@v0.2.0-pre.1`), because `@latest` resolves to the last full release.
+
 This writes two files into `dist/web/box3d/`:
 
 - `dist/web/box3d/box3d.wasm` — deterministic Box3D `0.2.0`-dev C17 WASI reactor

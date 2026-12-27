@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.2.0-pre.1 — 2026-12-27
+
+A pre-release: it tracks an untagged Box3D commit, and `v0.2.0` is held for the upstream `0.2.0` release.
+`go get nimbleterminal.dev/box3d-go@latest` still resolves to `v0.1.0`; ask for `@v0.2.0-pre.1` by name.
 
 Re-vendors Box3D from `v0.1.0` to upstream `main` at `804557e` (2026-12-15, reports version `0.2.0`).
 This is a breaking change. Recordings, dynamic-tree snapshots, and compound bytes saved with

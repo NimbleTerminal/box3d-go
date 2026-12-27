@@ -24,4 +24,4 @@ SOFTWARE.
 
 Third-party notices:
 
-  * internal/box3dc/box3d_vendor/ (and the precompiled cmd/box3d-wasm-assets/assets/box3d.wasm built from it) contains Box3D v0.1.0, Copyright (c) 2026 Erin Catto, licensed under the MIT License (see internal/box3dc/box3d_vendor/LICENSE).
+  * internal/box3dc/box3d_vendor/ (and the precompiled cmd/box3d-wasm-assets/assets/box3d.wasm built from it) contains Box3D from upstream main at commit 804557e (which reports version 0.2.0), Copyright (c) 2026 Erin Catto, licensed under the MIT License (see internal/box3dc/box3d_vendor/LICENSE).

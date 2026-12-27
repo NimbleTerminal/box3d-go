@@ -13,6 +13,13 @@ weight: 10
 go get nimbleterminal.dev/box3d-go@latest
 ```
 
+`@latest` installs `v0.1.0`, which wraps Box3D `v0.1.0`. This page describes the `v0.2.0` pre-releases, which track
+Box3D `main` ahead of its `0.2.0` release and change the API (see the [changelog](https://github.com/NimbleTerminal/box3d-go/blob/main/CHANGELOG.md)). To use one, name it:
+
+```sh
+go get nimbleterminal.dev/box3d-go@v0.2.0-pre.1
+```
+
 - **Native builds (`cgo && !js`)** compile the vendored pure-C17 Box3D `0.2.0`-dev sources automatically via `go build` using your system C17 compiler (Clang, GCC, or MinGW). No external C libraries, `pkg-config`, or `cmake` steps are required.
 - **WebAssembly builds (`GOOS=js GOARCH=wasm`)** compile with `CGO_ENABLED=0` and talk to an embedded `wasm32-wasi` Box3D reactor (`box3d.wasm`). See [Raycasting & WebAssembly](../raycasting-and-wasm/) for browser setup.
 
