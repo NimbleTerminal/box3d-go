@@ -72,7 +72,7 @@ func TestConsumerModuleGoModVendor(t *testing.T) {
 		t.Fatalf("MkdirAll(consumer): %v", err)
 	}
 
-	goMod := "module example.com/consumer\n\ngo 1.26.8\n\nrequire nimbleterminal.dev/box3d-go v0.0.0\n\nreplace nimbleterminal.dev/box3d-go => ../box3d-go-src\n"
+	goMod := "module example.com/consumer\n\ngo 1.27.0\n\nrequire nimbleterminal.dev/box3d-go v0.0.0\n\nreplace nimbleterminal.dev/box3d-go => ../box3d-go-src\n"
 	if err := os.WriteFile(filepath.Join(consumerDir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("WriteFile(go.mod): %v", err)
 	}
@@ -174,7 +174,7 @@ func TestVendoredCSourcesInvalidateBuildCache(t *testing.T) {
 	if err := os.MkdirAll(probeDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll(probe): %v", err)
 	}
-	goMod := "module example.com/probe\n\ngo 1.26.8\n\nrequire nimbleterminal.dev/box3d-go v0.0.0\n\nreplace nimbleterminal.dev/box3d-go => ../box3d-go-edit\n"
+	goMod := "module example.com/probe\n\ngo 1.27.0\n\nrequire nimbleterminal.dev/box3d-go v0.0.0\n\nreplace nimbleterminal.dev/box3d-go => ../box3d-go-edit\n"
 	if err := os.WriteFile(filepath.Join(probeDir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("WriteFile(go.mod): %v", err)
 	}

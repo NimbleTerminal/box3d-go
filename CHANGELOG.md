@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Requires Go 1.27.
+- The demos use Bubble Tea v2.4.2 and Booba v0.16.1.
+
 ## v0.2.0-pre.1 — 2026-12-27
 
 A pre-release: it tracks an untagged Box3D commit, and `v0.2.0` is held for the upstream `0.2.0` release.

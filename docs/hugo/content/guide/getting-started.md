@@ -7,7 +7,7 @@ weight: 10
 
 ## Install
 
-`box3d-go` is a zero-dependency Go module (`nimbleterminal.dev/box3d-go`) requiring Go 1.26 or later:
+`box3d-go` is a zero-dependency Go module (`nimbleterminal.dev/box3d-go`) requiring Go 1.27 or later:
 
 ```sh
 go get nimbleterminal.dev/box3d-go@latest

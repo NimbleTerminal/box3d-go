@@ -29,7 +29,7 @@ Box3D `main` ahead of its `0.2.0` release and change the API (see the [changelog
 go get nimbleterminal.dev/box3d-go@v0.2.0-pre.1
 ```
 
-Requires Go 1.26 or later (plus a C17 compiler for native builds; `GOOS=js GOARCH=wasm` builds need no C toolchain).
+Requires Go 1.27 or later (plus a C17 compiler for native builds; `GOOS=js GOARCH=wasm` builds need no C toolchain).
 
 ```go
 wdef := box3d.DefaultWorldDef()
