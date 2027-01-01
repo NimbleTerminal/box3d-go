@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — 2027-01-01
 
+The first full release of the API that `v0.2.0-pre.1` introduced. It changes the API from `v0.1.0`; the
+`v0.2.0-pre.1` entry below lists every change. The bindings themselves are the same as in `v0.2.0-pre.1`.
+
+- **Box3D version:** built from upstream `main` at `804557e` (2026-12-15, reports version `0.2.0`). Box3D has
+  not released its own `0.2.0` yet, and this release no longer waits for it. If Box3D's `0.2.0` differs, a later
+  `box3d-go` version will carry it, so the two version numbers may not match from here on.
 - Requires Go 1.27.
 - The demos use Bubble Tea v2.4.2 and Booba v0.16.1.
 

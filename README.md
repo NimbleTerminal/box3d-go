@@ -22,12 +22,8 @@ Box3D's pure-C17 sources are vendored directly inside the module—so `go get` a
 go get nimbleterminal.dev/box3d-go@latest
 ```
 
-`@latest` installs `v0.1.0`, which wraps Box3D `v0.1.0`. This page describes the `v0.2.0` pre-releases, which track
-Box3D `main` ahead of its `0.2.0` release and change the API (see the [changelog](CHANGELOG.md)). To use one, name it:
-
-```sh
-go get nimbleterminal.dev/box3d-go@v0.2.0-pre.1
-```
+`v0.2.0` is built from Box3D `main` at commit `804557e` (2026-12-15), because Box3D has not released its own `0.2.0`
+yet. It changes the API from `v0.1.0`, which wraps Box3D `v0.1.0`; see the [changelog](CHANGELOG.md).
 
 Requires Go 1.27 or later (plus a C17 compiler for native builds; `GOOS=js GOARCH=wasm` builds need no C toolchain).
 
